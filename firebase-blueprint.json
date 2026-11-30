@@ -1,0 +1,555 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Core LinkEarn user account record synced with Firebase Auth.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["publisher", "moderator", "admin"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended", "pending_deletion"] },
+        "isVerified": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "referralCode": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Za-z0-9_\\-]+$" },
+        "referredByUid": { "type": "string", "maxLength": 128 },
+        "availableBalancePaise": { "type": "number" },
+        "pendingEarningsPaise": { "type": "number" },
+        "approvedEarningsPaise": { "type": "number" },
+        "totalPaidPaise": { "type": "number" },
+        "referralEarningsPaise": { "type": "number" },
+        "twoFactorEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "accountStatus", "isVerified", "referralCode", "availableBalancePaise", "pendingEarningsPaise", "approvedEarningsPaise", "totalPaidPaise", "referralEarningsPaise", "twoFactorEnabled", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile, UPI payout handle, and KYC metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "country": { "type": "string", "maxLength": 64 },
+        "upiId": { "type": "string", "maxLength": 100 },
+        "upiStatus": { "type": "string", "enum": ["unlinked", "pending_verification", "verified"] },
+        "kycStatus": { "type": "string", "enum": ["not_submitted", "pending", "verified", "rejected"] },
+        "panLast4": { "type": "string", "maxLength": 4 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "emailNotifications": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "upiStatus", "kycStatus", "emailNotifications", "updatedAt"]
+    },
+    "Role": {
+      "title": "Role",
+      "description": "RBAC role definition.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "description": { "type": "string", "maxLength": 240 },
+        "permissionIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "permissionIds", "updatedAt"]
+    },
+    "Permission": {
+      "title": "Permission",
+      "description": "Granular RBAC permission key.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 }
+      },
+      "required": ["key", "description"]
+    },
+    "UserRole": {
+      "title": "UserRole",
+      "description": "Maps a user UID to assigned RBAC role.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roleId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "assignedBy": { "type": "string", "maxLength": 128 },
+        "assignedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "roleId", "assignedBy", "assignedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Authoritative admin UID marker.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedAt"]
+    },
+    "ShortLink": {
+      "title": "ShortLink",
+      "description": "Shortened URL record keyed by unique shortCode.",
+      "type": "object",
+      "properties": {
+        "shortCode": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "destinationUrl": { "type": "string", "minLength": 10, "maxLength": 2048 },
+        "title": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "enum": ["active", "paused", "disabled", "expired"] },
+        "hasPassword": { "type": "boolean" },
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "totalClicks": { "type": "number" },
+        "eligibleClicks": { "type": "number" },
+        "invalidClicks": { "type": "number" },
+        "earningsPaise": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shortCode", "ownerId", "destinationUrl", "status", "hasPassword", "totalClicks", "eligibleClicks", "invalidClicks", "earningsPaise", "createdAt", "updatedAt"]
+    },
+    "ClickEvent": {
+      "title": "ClickEvent",
+      "description": "Verified or rejected click telemetry event.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "shortCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["valid", "invalid", "duplicate", "bot_blocked"] },
+        "reason": { "type": "string", "maxLength": 160 },
+        "country": { "type": "string", "maxLength": 64 },
+        "device": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "shortCode", "ownerId", "status", "createdAt"]
+    },
+    "VerifiedAdEvent": {
+      "title": "VerifiedAdEvent",
+      "description": "Server-signed verified advertising completion event.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "shortCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "networkId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "placementId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "grossPaise": { "type": "number" },
+        "publisherPaise": { "type": "number" },
+        "platformPaise": { "type": "number" },
+        "referralPaise": { "type": "number" },
+        "verifiedBySignature": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "shortCode", "ownerId", "networkId", "placementId", "grossPaise", "publisherPaise", "platformPaise", "referralPaise", "verifiedBySignature", "createdAt"]
+    },
+    "AdNetwork": {
+      "title": "AdNetwork",
+      "description": "Configured advertising network partner (secrets excluded).",
+      "type": "object",
+      "properties": {
+        "networkId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "modelType": { "type": "string", "enum": ["non_incentivized_adsense", "approved_incentivized_partner", "direct_sponsor"] },
+        "enabled": { "type": "boolean" },
+        "supportsIncentivized": { "type": "boolean" },
+        "revenueSharePct": { "type": "number" },
+        "allowedTraffic": { "type": "string", "maxLength": 120 },
+        "healthStatus": { "type": "string", "enum": ["healthy", "degraded", "paused", "unconfigured"] },
+        "hasSecretConfigured": { "type": "boolean" },
+        "impressions": { "type": "number" },
+        "verifiedCompletions": { "type": "number" },
+        "grossRevenuePaise": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["networkId", "name", "modelType", "enabled", "supportsIncentivized", "revenueSharePct", "healthStatus", "hasSecretConfigured", "impressions", "verifiedCompletions", "grossRevenuePaise", "updatedAt"]
+    },
+    "AdPlacement": {
+      "title": "AdPlacement",
+      "description": "Approved ad placement slot configuration.",
+      "type": "object",
+      "properties": {
+        "placementId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "networkId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "slotName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "position": { "type": "string", "enum": ["interstitial_top", "interstitial_mid", "interstitial_bottom"] },
+        "enabled": { "type": "boolean" },
+        "incentivizedAllowed": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["placementId", "networkId", "slotName", "position", "enabled", "incentivizedAllowed", "updatedAt"]
+    },
+    "Earning": {
+      "title": "Earning",
+      "description": "Per-event publisher earning record in INR paise.",
+      "type": "object",
+      "properties": {
+        "earningId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "shortCode": { "type": "string", "maxLength": 32 },
+        "type": { "type": "string", "enum": ["publisher_reward", "referral_commission", "admin_adjustment"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "reversed"] },
+        "grossPaise": { "type": "number" },
+        "amountPaise": { "type": "number" },
+        "platformPaise": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["earningId", "userId", "type", "status", "grossPaise", "amountPaise", "platformPaise", "createdAt"]
+    },
+    "FinancialLedgerEntry": {
+      "title": "FinancialLedgerEntry",
+      "description": "Immutable double-entry financial ledger row.",
+      "type": "object",
+      "properties": {
+        "entryId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["ad_revenue", "publisher_credit", "referral_credit", "platform_commission", "withdrawal_debit", "reversal_debit", "admin_correction"] },
+        "direction": { "type": "string", "enum": ["credit", "debit"] },
+        "amountPaise": { "type": "number" },
+        "balanceAfterPaise": { "type": "number" },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entryId", "userId", "category", "direction", "amountPaise", "balanceAfterPaise", "referenceId", "createdAt"]
+    },
+    "Referral": {
+      "title": "Referral",
+      "description": "Referral attribution record.",
+      "type": "object",
+      "properties": {
+        "referralId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "referrerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referredUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referredDisplayName": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["pending", "qualified", "flagged_duplicate", "rejected"] },
+        "commissionPct": { "type": "number" },
+        "totalEarnedPaise": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referralId", "referrerUid", "referredUid", "status", "commissionPct", "totalEarnedPaise", "createdAt"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "Publisher UPI withdrawal request.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 254 },
+        "upiId": { "type": "string", "minLength": 5, "maxLength": 100 },
+        "amountPaise": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "processing", "paid", "rejected", "failed"] },
+        "utrReference": { "type": "string", "maxLength": 64 },
+        "rejectionReason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "userId", "upiId", "amountPaise", "status", "createdAt", "updatedAt"]
+    },
+    "PayoutRecord": {
+      "title": "PayoutRecord",
+      "description": "Confirmed or reconciled payout settlement record.",
+      "type": "object",
+      "properties": {
+        "payoutId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "requestId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "upiId": { "type": "string", "maxLength": 100 },
+        "amountPaise": { "type": "number" },
+        "provider": { "type": "string", "maxLength": 64 },
+        "utrReference": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["confirmed", "reconciled", "failed"] },
+        "processedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["payoutId", "requestId", "userId", "upiId", "amountPaise", "provider", "utrReference", "status", "processedBy", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app user or system notification.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["withdrawal", "account", "referral", "announcement", "security"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "userId", "category", "title", "message", "read", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User support ticket.",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["payout", "links", "account", "ad_policy", "technical"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved", "closed"] },
+        "message": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "attachmentName": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketId", "userId", "subject", "category", "priority", "status", "message", "createdAt", "updatedAt"]
+    },
+    "SupportReply": {
+      "title": "SupportReply",
+      "description": "Reply inside a support ticket.",
+      "type": "object",
+      "properties": {
+        "replyId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "ticketId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorRole": { "type": "string", "enum": ["user", "admin"] },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["replyId", "ticketId", "authorId", "authorRole", "body", "createdAt"]
+    },
+    "AbuseReport": {
+      "title": "AbuseReport",
+      "description": "Abuse or phishing report against a short link.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "shortCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "reporterEmail": { "type": "string", "maxLength": 254 },
+        "reason": { "type": "string", "enum": ["phishing", "malware", "spam", "prohibited_content", "copyright"] },
+        "details": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "action_taken", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reportId", "shortCode", "reason", "status", "createdAt"]
+    },
+    "BlockedDomain": {
+      "title": "BlockedDomain",
+      "description": "Domain blocked from shortener destinations.",
+      "type": "object",
+      "properties": {
+        "domain": { "type": "string", "minLength": 3, "maxLength": 253 },
+        "reason": { "type": "string", "maxLength": 200 },
+        "addedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["domain", "reason", "addedBy", "createdAt"]
+    },
+    "AdminSettings": {
+      "title": "AdminSettings",
+      "description": "Global platform configuration.",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string", "maxLength": 60 },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "currency": { "type": "string", "maxLength": 8 },
+        "defaultRedirectSeconds": { "type": "number" },
+        "minWithdrawalPaise": { "type": "number" },
+        "platformCommissionPct": { "type": "number" },
+        "referralCommissionPct": { "type": "number" },
+        "registrationEnabled": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "supportEmail": { "type": "string", "maxLength": 254 },
+        "seoTitle": { "type": "string", "maxLength": 120 },
+        "seoDescription": { "type": "string", "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["siteName", "currency", "defaultRedirectSeconds", "minWithdrawalPaise", "platformCommissionPct", "referralCommissionPct", "registrationEnabled", "maintenanceMode", "supportEmail", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable admin and security audit log.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "targetType": { "type": "string", "maxLength": 64 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "actorUid", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "LoginHistory": {
+      "title": "LoginHistory",
+      "description": "User sign-in session log.",
+      "type": "object",
+      "properties": {
+        "historyId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "provider": { "type": "string", "maxLength": 32 },
+        "deviceInfo": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["success", "suspicious_alert", "blocked"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["historyId", "userId", "provider", "status", "createdAt"]
+    },
+    "PlatformAnnouncement": {
+      "title": "PlatformAnnouncement",
+      "description": "Admin broadcast announcement.",
+      "type": "object",
+      "properties": {
+        "announcementId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "audience": { "type": "string", "enum": ["all", "publishers", "admins"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["announcementId", "title", "body", "audience", "active", "createdAt"]
+    },
+    "FaqItem": {
+      "title": "FaqItem",
+      "description": "Admin-managed FAQ entry.",
+      "type": "object",
+      "properties": {
+        "faqId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "category": { "type": "string", "maxLength": 64 },
+        "question": { "type": "string", "maxLength": 240 },
+        "answer": { "type": "string", "maxLength": 1500 },
+        "order": { "type": "number" },
+        "published": { "type": "boolean" }
+      },
+      "required": ["faqId", "category", "question", "answer", "order", "published"]
+    },
+    "UploadedFile": {
+      "title": "UploadedFile",
+      "description": "Metadata for an uploaded file linked to a short download URL.",
+      "type": "object",
+      "properties": {
+        "fileId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "shortCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sanitizedName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "extension": { "type": "string", "maxLength": 16 },
+        "sizeBytes": { "type": "number" },
+        "scanStatus": { "type": "string", "enum": ["clean", "quarantined", "pending_review"] },
+        "status": { "type": "string", "enum": ["active", "paused", "disabled", "quarantined", "expired"] },
+        "downloadCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fileId", "shortCode", "ownerId", "sanitizedName", "extension", "sizeBytes", "scanStatus", "status", "downloadCount", "createdAt"]
+    },
+    "FileDownloadEvent": {
+      "title": "FileDownloadEvent",
+      "description": "Verified or blocked file download event.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "shortCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "fileId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["valid", "duplicate", "bot_blocked", "quarantined_blocked", "expired_blocked"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "shortCode", "fileId", "ownerId", "status", "createdAt"]
+    },
+    "StorageQuota": {
+      "title": "StorageQuota",
+      "description": "Publisher upload quota tracking record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "usedBytes": { "type": "number" },
+        "maxBytes": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "usedBytes", "maxBytes", "updatedAt"]
+    },
+    "FileScanResult": {
+      "title": "FileScanResult",
+      "description": "Malware and magic-byte scan outcome for an uploaded file.",
+      "type": "object",
+      "properties": {
+        "scanId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "fileId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "scanStatus": { "type": "string", "enum": ["clean", "quarantined", "pending_review"] },
+        "details": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["scanId", "fileId", "scanStatus", "details", "createdAt"]
+    },
+    "IntegrationConfig": {
+      "title": "IntegrationConfig",
+      "description": "Public summary metadata for a configured provider integration (secrets stay on server vault).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 64 },
+        "providerId": { "type": "string", "maxLength": 64 },
+        "enabled": { "type": "boolean" },
+        "environment": { "type": "string", "enum": ["test", "live"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "category", "providerId", "enabled", "environment", "updatedAt"]
+    },
+    "WebhookEvent": {
+      "title": "WebhookEvent",
+      "description": "Inbound or outbound webhook audit event.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "provider": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["verified", "failed", "retrying"] },
+        "attempts": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "provider", "status", "attempts", "createdAt"]
+    },
+    "LoginAttempt": {
+      "title": "LoginAttempt",
+      "description": "Rate-limited admin authentication attempt log.",
+      "type": "object",
+      "properties": {
+        "attemptId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "success": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["attemptId", "email", "success", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/User" }, "description": "User accounts" },
+    "/user_profiles/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Private user profile & UPI details" },
+    "/roles/{roleId}": { "schema": { "$ref": "#/entities/Role" }, "description": "RBAC roles" },
+    "/permissions/{permissionId}": { "schema": { "$ref": "#/entities/Permission" }, "description": "RBAC permissions" },
+    "/user_roles/{userId}": { "schema": { "$ref": "#/entities/UserRole" }, "description": "User role assignments" },
+    "/admins/{userId}": { "schema": { "$ref": "#/entities/AdminMarker" }, "description": "Admin UID registry" },
+    "/short_links/{shortCode}": { "schema": { "$ref": "#/entities/ShortLink" }, "description": "Short links keyed by shortCode" },
+    "/uploaded_files/{shortCode}": { "schema": { "$ref": "#/entities/UploadedFile" }, "description": "Upload-to-short-link file metadata" },
+    "/file_download_events/{eventId}": { "schema": { "$ref": "#/entities/FileDownloadEvent" }, "description": "Download verification telemetry" },
+    "/storage_quotas/{userId}": { "schema": { "$ref": "#/entities/StorageQuota" }, "description": "User upload storage quotas" },
+    "/file_scan_results/{scanId}": { "schema": { "$ref": "#/entities/FileScanResult" }, "description": "Malware scan audit records" },
+    "/integration_configs/{configId}": { "schema": { "$ref": "#/entities/IntegrationConfig" }, "description": "Admin integration metadata" },
+    "/webhook_events/{eventId}": { "schema": { "$ref": "#/entities/WebhookEvent" }, "description": "Webhook verification logs" },
+    "/login_attempts/{attemptId}": { "schema": { "$ref": "#/entities/LoginAttempt" }, "description": "Admin login rate-limit log" },
+    "/click_events/{eventId}": { "schema": { "$ref": "#/entities/ClickEvent" }, "description": "Click telemetry" },
+    "/verified_ad_events/{eventId}": { "schema": { "$ref": "#/entities/VerifiedAdEvent" }, "description": "Verified ad callbacks" },
+    "/ad_networks/{networkId}": { "schema": { "$ref": "#/entities/AdNetwork" }, "description": "Ad partner configurations" },
+    "/ad_placements/{placementId}": { "schema": { "$ref": "#/entities/AdPlacement" }, "description": "Ad placement slots" },
+    "/earnings/{earningId}": { "schema": { "$ref": "#/entities/Earning" }, "description": "Publisher earnings" },
+    "/financial_ledger/{entryId}": { "schema": { "$ref": "#/entities/FinancialLedgerEntry" }, "description": "Immutable financial ledger" },
+    "/referrals/{referralId}": { "schema": { "$ref": "#/entities/Referral" }, "description": "Referral attributions" },
+    "/withdrawal_requests/{requestId}": { "schema": { "$ref": "#/entities/WithdrawalRequest" }, "description": "UPI withdrawal requests" },
+    "/payout_records/{payoutId}": { "schema": { "$ref": "#/entities/PayoutRecord" }, "description": "Confirmed payout records" },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "User notifications" },
+    "/support_tickets/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Support tickets" },
+    "/support_tickets/{ticketId}/support_replies/{replyId}": { "schema": { "$ref": "#/entities/SupportReply" }, "description": "Support ticket replies" },
+    "/abuse_reports/{reportId}": { "schema": { "$ref": "#/entities/AbuseReport" }, "description": "Link abuse reports" },
+    "/blocked_domains/{domainId}": { "schema": { "$ref": "#/entities/BlockedDomain" }, "description": "Blocked domains" },
+    "/admin_settings/{settingId}": { "schema": { "$ref": "#/entities/AdminSettings" }, "description": "Global site settings" },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable admin audit logs" },
+    "/login_history/{historyId}": { "schema": { "$ref": "#/entities/LoginHistory" }, "description": "User login history" },
+    "/platform_announcements/{announcementId}": { "schema": { "$ref": "#/entities/PlatformAnnouncement" }, "description": "Platform announcements" },
+    "/faqs/{faqId}": { "schema": { "$ref": "#/entities/FaqItem" }, "description": "Help Center FAQs" }
+  }
+}

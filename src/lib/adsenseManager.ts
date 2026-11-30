@@ -1,0 +1,155 @@
+import { useEffect, useState } from 'react';
+import type { PublicAdSenseConfig } from '../types/linkearn';
+
+const EMPTY_ADSENSE_CONFIG: PublicAdSenseConfig = {
+  enabled: false,
+  publisherId: '',
+  autoAdsEnabled: false,
+  consentNoticeEnabled: false,
+  consentMessage: '',
+  placements: {},
+};
+
+let cachedConfig: PublicAdSenseConfig = EMPTY_ADSENSE_CONFIG;
+let configLoaded = false;
+let fetchPromise: Promise<PublicAdSenseConfig> | null = null;
+let loadedPublisherScriptId = '';
+let scriptLoadFailed = false;
+let scriptLoadReady = false;
+const listeners = new Set<(cfg: PublicAdSenseConfig) => void>();
+
+function notifyListeners(cfg: PublicAdSenseConfig): void {
+  for (const listener of listeners) {
+    try {
+      listener(cfg);
+    } catch {
+      // Ignore individual subscriber errors
+    }
+  }
+}
+
+export function isValidAdSensePublisherId(id: string): boolean {
+  return /^ca-pub-\d{10,20}$/.test(String(id || '').trim());
+}
+
+export function isValidAdSenseSlotId(id: string): boolean {
+  return /^\d{6,20}$/.test(String(id || '').trim());
+}
+
+export function removeAdSenseScript(): void {
+  if (typeof document === 'undefined') return;
+  const existing = document.getElementById('linkearn-google-adsense');
+  if (existing) {
+    existing.remove();
+  }
+  loadedPublisherScriptId = '';
+  scriptLoadFailed = false;
+  scriptLoadReady = false;
+}
+
+export function ensureAdSenseScriptLoaded(publisherId: string): void {
+  if (typeof document === 'undefined' || !isValidAdSensePublisherId(publisherId)) {
+    return;
+  }
+
+  const trimmed = publisherId.trim();
+  const existing =
+    document.getElementById('linkearn-google-adsense') ||
+    document.querySelector<HTMLScriptElement>('script[src*="adsbygoogle.js"]');
+  if (existing) {
+    if (loadedPublisherScriptId === trimmed || existing.getAttribute('src')?.includes(trimmed)) {
+      loadedPublisherScriptId = trimmed;
+      return;
+    }
+    existing.remove();
+  }
+
+  loadedPublisherScriptId = trimmed;
+  scriptLoadFailed = false;
+  scriptLoadReady = false;
+
+  const script = document.createElement('script');
+  script.id = 'linkearn-google-adsense';
+  script.async = true;
+  script.crossOrigin = 'anonymous';
+  script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(trimmed)}`;
+  script.onload = () => {
+    scriptLoadReady = true;
+    scriptLoadFailed = false;
+    notifyListeners({ ...cachedConfig });
+  };
+  script.onerror = () => {
+    // Ad blocker or offline preview — fail gracefully without breaking UI
+    scriptLoadFailed = true;
+    scriptLoadReady = false;
+    notifyListeners({ ...cachedConfig });
+  };
+
+  document.head.appendChild(script);
+}
+
+export async function refreshAdSenseConfig(): Promise<PublicAdSenseConfig> {
+  fetchPromise = fetch('/api/public/adsense', { credentials: 'include' })
+    .then(async (res) => {
+      if (!res.ok) return EMPTY_ADSENSE_CONFIG;
+      const data = await res.json().catch(() => null);
+      if (data?.adsense) {
+        return data.adsense as PublicAdSenseConfig;
+      }
+      return EMPTY_ADSENSE_CONFIG;
+    })
+    .catch(() => EMPTY_ADSENSE_CONFIG)
+    .then((cfg) => {
+      cachedConfig = cfg;
+      configLoaded = true;
+      if (cfg.enabled && isValidAdSensePublisherId(cfg.publisherId)) {
+        ensureAdSenseScriptLoaded(cfg.publisherId);
+      } else {
+        removeAdSenseScript();
+      }
+      notifyListeners(cachedConfig);
+      return cachedConfig;
+    });
+
+  return fetchPromise;
+}
+
+export function usePublicAdSenseConfig(): {
+  config: PublicAdSenseConfig;
+  loaded: boolean;
+  scriptFailed: boolean;
+  scriptReady: boolean;
+} {
+  const [config, setConfig] = useState<PublicAdSenseConfig>(cachedConfig);
+  const [loaded, setLoaded] = useState<boolean>(configLoaded);
+
+  useEffect(() => {
+    const handler = (next: PublicAdSenseConfig) => {
+      setConfig(next);
+      setLoaded(true);
+    };
+    listeners.add(handler);
+
+    if (!configLoaded && !fetchPromise) {
+      void refreshAdSenseConfig();
+    } else if (fetchPromise) {
+      void fetchPromise.then(() => {
+        setConfig(cachedConfig);
+        setLoaded(true);
+      });
+    } else if (cachedConfig.enabled && isValidAdSensePublisherId(cachedConfig.publisherId)) {
+      ensureAdSenseScriptLoaded(cachedConfig.publisherId);
+    }
+
+    return () => {
+      listeners.delete(handler);
+    };
+  }, []);
+
+  return {
+    config,
+    loaded,
+    scriptFailed: scriptLoadFailed,
+    scriptReady: scriptLoadReady,
+  };
+}
