@@ -29,9 +29,86 @@ export default defineConfig(() => {
       },
     ],
     resolve: {
-      dedupe: ['react', 'react-dom'],
+      dedupe: ['react', 'react-dom', 'react-is'],
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    optimizeDeps: {
+      include: ['recharts', 'react-is'],
+    },
+    build: {
+      chunkSizeWarningLimit: 1200,
+      commonjsOptions: {
+        include: [/node_modules/],
+        transformMixedEsModules: true,
+      },
+      rollupOptions: {
+        shimMissingExports: true,
+        onwarn(warning, warn) {
+          if (
+            warning.code === 'CIRCULAR_DEPENDENCY' ||
+            warning.code === 'THIS_IS_UNDEFINED' ||
+            warning.code === 'MODULE_LEVEL_DIRECTIVE' ||
+            warning.code === 'INVALID_ANNOTATION'
+          ) {
+            return;
+          }
+          if (
+            typeof warning.message === 'string' &&
+            (warning.message.includes('recharts') || warning.message.includes('victory-vendor'))
+          ) {
+            return;
+          }
+          warn(warning);
+        },
+        output: {
+          manualChunks(id) {
+            const normalizedId = id.replace(/\\/g, '/');
+            if (!normalizedId.includes('/node_modules/')) {
+              return;
+            }
+            if (
+              normalizedId.includes('/node_modules/react/') ||
+              normalizedId.includes('/node_modules/react-dom/') ||
+              normalizedId.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
+            if (
+              normalizedId.includes('/node_modules/recharts/') ||
+              normalizedId.includes('/node_modules/victory-vendor/') ||
+              normalizedId.includes('/node_modules/d3-') ||
+              normalizedId.includes('/node_modules/es-toolkit/') ||
+              normalizedId.includes('/node_modules/decimal.js-light/') ||
+              normalizedId.includes('/node_modules/@reduxjs/toolkit/') ||
+              normalizedId.includes('/node_modules/react-redux/') ||
+              normalizedId.includes('/node_modules/reselect/') ||
+              normalizedId.includes('/node_modules/immer/') ||
+              normalizedId.includes('/node_modules/eventemitter3/') ||
+              normalizedId.includes('/node_modules/tiny-invariant/') ||
+              normalizedId.includes('/node_modules/use-sync-external-store/') ||
+              normalizedId.includes('/node_modules/react-is/')
+            ) {
+              return 'vendor-recharts';
+            }
+            if (
+              normalizedId.includes('/node_modules/firebase/') ||
+              normalizedId.includes('/node_modules/@firebase/')
+            ) {
+              return 'vendor-firebase';
+            }
+            if (
+              normalizedId.includes('/node_modules/motion/') ||
+              normalizedId.includes('/node_modules/framer-motion/')
+            ) {
+              return 'vendor-motion';
+            }
+            if (normalizedId.includes('/node_modules/lucide-react/')) {
+              return 'vendor-icons';
+            }
+          },
+        },
       },
     },
     server: {
