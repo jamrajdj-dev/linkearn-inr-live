@@ -80,6 +80,10 @@ const adminAuth = getAuth();
 const redirectEngine = new RedirectEngine();
 const vault = new VaultStore();
 vault.seedDefaultAdSenseIfUnset(DEFAULT_ADSENSE_PUBLISHER_ID);
+vault.seedGoogleAuthIfUnconfigured(
+  process.env.GOOGLE_OAUTH_CLIENT_ID,
+  process.env.GOOGLE_OAUTH_CLIENT_SECRET
+);
 const localStorageVault = new LocalPrivateVaultStorage();
 const adNetworkSecrets = new Map<string, string>();
 const usedDownloadTokens = new Set<string>();

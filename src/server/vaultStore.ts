@@ -2425,6 +2425,31 @@ export class VaultStore {
     return { ok: true, view: this.getGoogleAuthAdminView() };
   }
 
+  seedGoogleAuthIfUnconfigured(clientId?: string, clientSecret?: string): boolean {
+    const cleanId = String(clientId || '').trim();
+    const cleanSecret = String(clientSecret || '').trim();
+    if (!cleanId.includes('.apps.googleusercontent.com') || cleanSecret.length < 8) {
+      return false;
+    }
+    if (this.state.googleAuthSettings?.configured) {
+      return false;
+    }
+    const res = this.updateGoogleAuthSettings(
+      {
+        enabled: true,
+        clientId: cleanId,
+        clientSecret,
+      },
+      'system',
+      'system@linkearn.in'
+    );
+    if (res.ok) {
+      this.persist();
+      return true;
+    }
+    return false;
+  }
+
   authenticateOrSyncGoogleOAuthUser(params: {
     googleSub: string;
     email: string;

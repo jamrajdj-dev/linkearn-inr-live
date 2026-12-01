@@ -171,6 +171,14 @@ test('No-code Google OAuth config encrypts secret, toggles public mode, and sign
     assert.equal(adminAuth.ok, true);
     assert.equal(adminAuth.isAdmin, true);
     assert.ok(adminAuth.adminSessionToken);
+
+    // Once configured by Admin, env seeding must NOT overwrite admin changes
+    const reseedBlocked = store.seedGoogleAuthIfUnconfigured(
+      'other-client.apps.googleusercontent.com',
+      'GOCSPX-other-secret-value'
+    );
+    assert.equal(reseedBlocked, false);
+    assert.equal(store.getGoogleAuthCredentials()?.clientId, '123456-test.apps.googleusercontent.com');
   } finally {
     cleanup();
   }
