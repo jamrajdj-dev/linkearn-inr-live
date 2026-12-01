@@ -36,7 +36,7 @@ export function AdminGoogleOAuthCard({
       if (cfg) {
         setMeta(cfg);
         setClientId(cfg.clientId || '');
-        setEnabled(Boolean(cfg.enabled));
+        setEnabled(cfg.configured ? Boolean(cfg.enabled) : true);
       }
     } finally {
       setLoading(false);
@@ -182,6 +182,11 @@ export function AdminGoogleOAuthCard({
             <span>{copiedUri ? 'Copied' : 'Copy'}</span>
           </button>
         </div>
+        <p className="text-[11px] text-slate-500 dark:text-[#8b849b]">
+          For persistent auto-setup across ephemeral cloud redeploys (e.g. Render), you can also set{' '}
+          <code className="font-mono">GOOGLE_OAUTH_CLIENT_ID</code> and{' '}
+          <code className="font-mono">GOOGLE_OAUTH_CLIENT_SECRET</code> in your host environment variables.
+        </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
