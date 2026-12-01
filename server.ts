@@ -66,6 +66,10 @@ import {
 import { registerUserAuthRoutes } from './src/server/routes/userAuthRoutes.ts';
 import { registerWalletWithdrawalRoutes } from './src/server/routes/walletWithdrawalRoutes.ts';
 import { registerAdminManagementRoutes } from './src/server/routes/adminManagementRoutes.ts';
+import {
+  applyAdSenseScriptToHtml,
+  DEFAULT_ADSENSE_PUBLISHER_ID,
+} from './src/lib/core/adsenseHtml.ts';
 import type { SiteAdPlacement, UploadedFileRecord } from './src/types/linkearn.ts';
 
 if (!getApps().length && firebaseConfig.projectId) {
@@ -75,6 +79,7 @@ if (!getApps().length && firebaseConfig.projectId) {
 const adminAuth = getAuth();
 const redirectEngine = new RedirectEngine();
 const vault = new VaultStore();
+vault.seedDefaultAdSenseIfUnset(DEFAULT_ADSENSE_PUBLISHER_ID);
 const localStorageVault = new LocalPrivateVaultStorage();
 const adNetworkSecrets = new Map<string, string>();
 const usedDownloadTokens = new Set<string>();
@@ -3841,9 +3846,24 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API route not found.' });
+        return;
+      }
+      if (req.path.startsWith('/assets/')) {
+        res.status(404).end();
+        return;
+      }
+      const indexPath = path.join(distDir, 'index.html');
+      if (!fs.existsSync(indexPath)) {
+        res.status(503).send('Production build not found.');
+        return;
+      }
+      const rawHtml = fs.readFileSync(indexPath, 'utf8');
+      const renderedHtml = applyAdSenseScriptToHtml(rawHtml, vault.getPublicAdSenseConfig());
+      res.type('html').send(renderedHtml);
     });
   }
 

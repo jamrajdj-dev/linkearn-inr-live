@@ -2727,6 +2727,32 @@ export class VaultStore {
     return { ok: true, adsense: this.getAdSenseConfig() };
   }
 
+  seedDefaultAdSenseIfUnset(publisherId: string): boolean {
+    const clean = String(publisherId || '').trim();
+    if (!/^ca-pub-\d{10,20}$/.test(clean)) {
+      return false;
+    }
+    const current = this.getAdSenseConfig();
+    const neverConfigured =
+      !current.publisherId &&
+      current.updatedAt === new Date(0).toISOString();
+    if (!neverConfigured) {
+      return false;
+    }
+
+    const updated = normalizeAdSenseConfig({
+      ...current,
+      enabled: true,
+      publisherId: clean,
+      autoAdsEnabled: true,
+      updatedAt: new Date().toISOString(),
+    });
+    this.state.adsenseConfig = updated;
+    this.state.websiteSettings.adsensePublisherId = clean;
+    this.persist();
+    return true;
+  }
+
   // Publisher Developer REST API Keys & Programmatic Short Links
   getUserApiKey(ownerId: string): {
     exists: boolean;

@@ -849,3 +849,32 @@ test('Google AdSense config enforces validation, persists all 16 placements, and
   }
 });
 
+test('seedDefaultAdSenseIfUnset seeds default ca-pub-1456212294349191 when unset and respects subsequent admin edits', () => {
+  const { dir, store } = createTempVault();
+  try {
+    const firstSeed = store.seedDefaultAdSenseIfUnset('ca-pub-1456212294349191');
+    assert.equal(firstSeed, true);
+    const seeded = store.getAdSenseConfig();
+    assert.equal(seeded.enabled, true);
+    assert.equal(seeded.publisherId, 'ca-pub-1456212294349191');
+    assert.equal(seeded.autoAdsEnabled, true);
+    assert.equal(store.getPublicAdSenseConfig().publisherId, 'ca-pub-1456212294349191');
+
+    // Admin disables or edits Publisher ID later -> re-seeding on server reboot must NOT overwrite
+    const adminEdit = store.updateAdSenseConfig(
+      { enabled: false, publisherId: 'ca-pub-9999888877776666' },
+      'adm1',
+      'admin@linkearn.in'
+    );
+    assert.equal(adminEdit.ok, true);
+
+    const reloaded = new VaultStore(dir);
+    const secondSeed = reloaded.seedDefaultAdSenseIfUnset('ca-pub-1456212294349191');
+    assert.equal(secondSeed, false);
+    assert.equal(reloaded.getAdSenseConfig().enabled, false);
+    assert.equal(reloaded.getAdSenseConfig().publisherId, 'ca-pub-9999888877776666');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+

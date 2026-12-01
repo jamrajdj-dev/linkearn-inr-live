@@ -12,6 +12,7 @@ import {
   Plug,
   QrCode,
   ShieldCheck,
+  Sparkles,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -191,6 +192,13 @@ export function AdminOverviewSection({
             className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] font-medium inline-flex items-center gap-1.5"
           >
             <MousePointerClick className="w-3.5 h-3.5 text-[#8a2be2]" /> Manage Wallets
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateSection('adsense')}
+            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] font-medium inline-flex items-center gap-1.5"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#16A36A]" /> Google AdSense
           </button>
         </div>
       </div>

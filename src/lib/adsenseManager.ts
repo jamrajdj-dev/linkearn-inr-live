@@ -38,10 +38,10 @@ export function isValidAdSenseSlotId(id: string): boolean {
 
 export function removeAdSenseScript(): void {
   if (typeof document === 'undefined') return;
-  const existing = document.getElementById('linkearn-google-adsense');
-  if (existing) {
-    existing.remove();
-  }
+  const scripts = document.querySelectorAll<HTMLScriptElement>(
+    '#linkearn-google-adsense, script[src*="adsbygoogle.js"]'
+  );
+  scripts.forEach((el) => el.remove());
   loadedPublisherScriptId = '';
   scriptLoadFailed = false;
   scriptLoadReady = false;
@@ -59,6 +59,8 @@ export function ensureAdSenseScriptLoaded(publisherId: string): void {
   if (existing) {
     if (loadedPublisherScriptId === trimmed || existing.getAttribute('src')?.includes(trimmed)) {
       loadedPublisherScriptId = trimmed;
+      scriptLoadReady = true;
+      scriptLoadFailed = false;
       return;
     }
     existing.remove();

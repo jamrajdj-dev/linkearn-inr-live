@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Code2,
+  Copy,
   Eye,
   Monitor,
   Save,
@@ -16,6 +19,7 @@ import {
   isValidAdSenseSlotId,
   refreshAdSenseConfig,
 } from '../../lib/adsenseManager';
+import { buildAdSenseScriptTag } from '../../lib/core/adsenseHtml';
 import type {
   AdSenseConfig,
   AdSenseFormat,
@@ -106,6 +110,7 @@ export function AdminAdSenseManager({ canWrite }: { canWrite: boolean }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
+  const [copiedScript, setCopiedScript] = useState(false);
   const [previewPlacement, setPreviewPlacement] = useState<AdSensePlacementKey>('header_banner');
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
 
@@ -208,6 +213,21 @@ export function AdminAdSenseManager({ canWrite }: { canWrite: boolean }) {
   const generatedAdsTxtLine = pubValid
     ? `google.com, ${config.publisherId.replace(/^ca-/, '')}, DIRECT, f08c47fec0942fa0`
     : '# Enter valid Publisher ID (ca-pub-...) to generate ads.txt entry';
+  const generatedHeadScriptTag = pubValid
+    ? buildAdSenseScriptTag(config.publisherId)
+    : '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-XXXXXXXXXXXXXXXX" crossorigin="anonymous"></script>';
+  const headScriptActive = Boolean(config.enabled && pubValid);
+
+  const handleCopyHeadScript = async () => {
+    try {
+      await navigator.clipboard.writeText(generatedHeadScriptTag);
+      setCopiedScript(true);
+      pushToast('AdSense script tag copied!', 'success');
+      window.setTimeout(() => setCopiedScript(false), 1800);
+    } catch {
+      pushToast('Could not copy automatically.', 'error');
+    }
+  };
 
   return (
     <form onSubmit={handleSave} className="space-y-6 text-xs">
@@ -227,14 +247,18 @@ export function AdminAdSenseManager({ canWrite }: { canWrite: boolean }) {
           )}
           <div className="space-y-1">
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              {config.enabled && pubValid && activePlacements.length > 0
+              {headScriptActive && activePlacements.length > 0
                 ? 'Google AdSense Active & Script Ready (Awaiting Google Live Fill)'
-                : 'Google AdSense Pending Configuration'}
+                : headScriptActive
+                  ? 'Google AdSense Head Script Active (Auto Ads / Site Verification Ready)'
+                  : 'Google AdSense Pending Configuration'}
             </h2>
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed max-w-3xl">
-              {config.enabled && pubValid && activePlacements.length > 0
-                ? `Publisher ${config.publisherId} is active across ${activePlacements.length} of ${PLACEMENT_META.length} placements. Live Google ads will serve automatically once Google AdSense approves your public domain and verifies /ads.txt.`
-                : 'Enter your Google AdSense Publisher ID (ca-pub-XXXXXXXXXXXXXXXX) and Slot IDs below. Any disabled or empty ad slot stays completely hidden (0px height).'}
+              {headScriptActive && activePlacements.length > 0
+                ? `Publisher ${config.publisherId} is active in <head> and across ${activePlacements.length} of ${PLACEMENT_META.length} placements. Live Google ads will serve automatically once Google AdSense approves your public domain and verifies /ads.txt.`
+                : headScriptActive
+                  ? `Official Google AdSense verification & Auto Ads script for ${config.publisherId} is installed in the website <head>. You can also enable manual Ad Unit Slot IDs below at any time.`
+                  : 'Enter your Google AdSense Publisher ID (ca-pub-XXXXXXXXXXXXXXXX) and Slot IDs below. Any disabled or empty ad slot stays completely hidden (0px height).'}
             </p>
           </div>
         </div>
@@ -329,6 +353,40 @@ export function AdminAdSenseManager({ canWrite }: { canWrite: boolean }) {
                 className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono"
               />
             </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#120e1f] border border-slate-200 dark:border-[#2a2342] space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                <Code2 className="w-3.5 h-3.5 text-[#8a2be2]" />
+                Website &lt;head&gt; Google AdSense Script Tag
+              </span>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                    headScriptActive
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {headScriptActive ? 'Active on Website' : 'Paused / Off'}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyHeadScript}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-300 dark:border-[#2a2342] bg-white dark:bg-[#1a1528] text-[10px] font-semibold hover:opacity-85"
+                >
+                  {copiedScript ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedScript ? 'Copied' : 'Copy Script'}</span>
+                </button>
+              </div>
+            </div>
+            <pre className="p-2.5 rounded-lg bg-slate-900 text-emerald-300 font-mono text-[11px] overflow-x-auto whitespace-pre-wrap break-all">
+              {generatedHeadScriptTag}
+            </pre>
+            <p className="text-[11px] text-slate-500 dark:text-[#8b849b]">
+              Update the Publisher ID above (or toggle All Ads Off) and click <strong>Save AdSense Settings</strong> to change or disable this tag across the entire website without editing code.
+            </p>
           </div>
 
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#120e1f] border border-slate-200 dark:border-[#2a2342] space-y-1">
