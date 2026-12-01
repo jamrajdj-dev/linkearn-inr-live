@@ -1,4 +1,4 @@
-import type { UploadedFileRecord } from '../../types/linkearn';
+import type { UploadedFileRecord } from '../../types/linkearn.ts';
 
 export const ALLOWED_FILE_CATEGORIES: Record<
   Exclude<UploadedFileRecord['category'], 'other'>,

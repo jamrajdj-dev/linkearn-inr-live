@@ -1,4 +1,4 @@
-import { formatCurrency, type SiteCurrency } from './economics';
+import { formatCurrency, type SiteCurrency } from './economics.ts';
 
 export interface ValidationOutcome {
   valid: boolean;

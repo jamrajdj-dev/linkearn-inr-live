@@ -1,4 +1,4 @@
-import type { AdminRole } from '../../types/linkearn';
+import type { AdminRole } from '../../types/linkearn.ts';
 
 export type AdminPermission =
   | 'overview:read'

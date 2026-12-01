@@ -1,4 +1,4 @@
-import type { AdPlatformSettings } from '../../types/linkearn';
+import type { AdPlatformSettings } from '../../types/linkearn.ts';
 
 export interface EffectiveClickRateInput {
   country?: string;

@@ -1,5 +1,5 @@
-import type { IntegrationCategoryId, IntegrationProviderSpec } from '../../types/linkearn';
-import { validateDestinationUrl } from './urlValidator';
+import type { IntegrationCategoryId, IntegrationProviderSpec } from '../../types/linkearn.ts';
+import { validateDestinationUrl } from './urlValidator.ts';
 
 export const INTEGRATION_CATEGORIES: { id: IntegrationCategoryId; label: string; summary: string }[] = [
   { id: 'ad_providers', label: 'A. Ad Providers', summary: 'AdSense, Adsterra, Monetag & approved S2S partners' },
