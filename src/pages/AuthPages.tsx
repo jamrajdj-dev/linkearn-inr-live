@@ -60,12 +60,17 @@ export function LoginPage() {
     googleAuth,
     signInWithCredentials,
     signInWithGoogle,
+    refreshPublicSettings,
     darkMode,
     toggleDarkMode,
   } = useAuth();
   const currencyMeta = getCurrencyMeta(settings.currency);
   const { navigate } = useRouter();
   const { pushToast } = useToast();
+
+  useEffect(() => {
+    void refreshPublicSettings();
+  }, [refreshPublicSettings]);
 
   const [identifier, setIdentifier] = useState(() => {
     try {
@@ -453,10 +458,15 @@ export function RegisterPage() {
     darkMode,
     signInWithGoogle,
     registerWithCredentials,
+    refreshPublicSettings,
   } = useAuth();
   const currencyMeta = getCurrencyMeta(settings.currency);
   const { navigate, search } = useRouter();
   const { pushToast } = useToast();
+
+  useEffect(() => {
+    void refreshPublicSettings();
+  }, [refreshPublicSettings]);
 
   const initialRef = new URLSearchParams(search).get('ref') || '';
   const [fullName, setFullName] = useState('');

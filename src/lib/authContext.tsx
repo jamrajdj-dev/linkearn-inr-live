@@ -98,7 +98,7 @@ interface AuthContextValue {
   toggleDarkMode: () => void;
   getIdToken: () => Promise<string | null>;
   refreshUserSession: () => Promise<void>;
-  refreshPublicSettings: () => Promise<void>;
+  refreshPublicSettings: () => Promise<PublicGoogleAuthConfig | null>;
   signInWithCredentials: (
     identifier: string,
     password: string,
@@ -208,10 +208,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const refreshPublicSettings = useCallback(async () => {
+  const refreshPublicSettings = useCallback(async (): Promise<PublicGoogleAuthConfig | null> => {
     try {
-      const res = await fetch('/api/public/settings');
-      if (!res.ok) return;
+      const res = await fetch('/api/public/settings', { cache: 'no-store' });
+      if (!res.ok) return null;
       const data = await res.json();
       if (data?.website) {
         setActiveSiteCurrency(data.website.currency);
@@ -219,10 +219,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       setActiveCaptcha(data?.activeCaptcha ?? null);
       if (data?.googleAuth) {
-        setGoogleAuth(data.googleAuth as PublicGoogleAuthConfig);
+        const cfg = data.googleAuth as PublicGoogleAuthConfig;
+        setGoogleAuth(cfg);
+        return cfg;
       }
+      return null;
     } catch {
-      // Keep defaults on transient failure
+      return null;
     }
   }, []);
 
@@ -232,6 +235,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void refreshPublicSettings();
+    const handleFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        void refreshPublicSettings();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+    };
   }, [refreshPublicSettings]);
 
   useEffect(() => {
@@ -521,31 +535,60 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (googleAuth.mode === 'disabled' || !googleAuth.enabled) {
-        throw new Error('Continue with Google is currently disabled by the site administrator.');
-      }
-
-      if (googleAuth.mode === 'oauth_active') {
-        const query = referralCode?.trim()
-          ? `?referralCode=${encodeURIComponent(referralCode.trim())}`
-          : '';
-        const urlRes = await fetch(`/api/auth/google/url${query}`, { credentials: 'include' });
-        const urlData = await urlRes.json().catch(() => null);
-        if (!urlRes.ok || !urlData?.url) {
-          throw new Error(urlData?.error || 'Could not initialize Google OAuth sign-in.');
-        }
-
+      const openPopupWindow = (initialUrl: string): Window | null => {
         const width = 520;
         const height = 640;
         const left = Math.max(0, Math.round((window.screen.width - width) / 2));
         const top = Math.max(0, Math.round((window.screen.height - height) / 2));
-        const popup = window.open(
-          urlData.url,
+        return window.open(
+          initialUrl,
           'linkearn_google_oauth',
           `width=${width},height=${height},left=${left},top=${top},noopener=no`
         );
+      };
+
+      const startCustomOAuthFlow = async (preOpenedPopup?: Window | null): Promise<{
+        isAdmin: boolean;
+        redirectTo: string;
+      }> => {
+        const query = referralCode?.trim()
+          ? `?referralCode=${encodeURIComponent(referralCode.trim())}`
+          : '';
+        let urlRes: Response;
+        let urlData: { url?: string; error?: string } | null = null;
+        try {
+          urlRes = await fetch(`/api/auth/google/url${query}`, {
+            credentials: 'include',
+            cache: 'no-store',
+          });
+          urlData = await urlRes.json().catch(() => null);
+        } catch (err) {
+          if (preOpenedPopup && !preOpenedPopup.closed) {
+            preOpenedPopup.close();
+          }
+          throw err;
+        }
+
+        if (!urlRes.ok || !urlData?.url) {
+          if (preOpenedPopup && !preOpenedPopup.closed) {
+            preOpenedPopup.close();
+          }
+          await refreshPublicSettings();
+          throw new Error(urlData?.error || 'Could not initialize Google OAuth sign-in.');
+        }
+
+        const popup = preOpenedPopup && !preOpenedPopup.closed
+          ? preOpenedPopup
+          : openPopupWindow(urlData.url);
         if (!popup) {
           throw new Error('Popup blocked by browser. Please allow popups to sign in with Google.');
+        }
+        if (preOpenedPopup && !preOpenedPopup.closed) {
+          try {
+            preOpenedPopup.location.replace(urlData.url);
+          } catch {
+            preOpenedPopup.location.href = urlData.url;
+          }
         }
 
         return await new Promise<{ isAdmin: boolean; redirectTo: string }>((resolve, reject) => {
@@ -629,6 +672,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
           }, 350);
         });
+      };
+
+      if (googleAuth.mode === 'disabled' || !googleAuth.enabled) {
+        const refreshed = await refreshPublicSettings();
+        if (!refreshed || refreshed.mode === 'disabled' || !refreshed.enabled) {
+          throw new Error('Continue with Google is currently disabled by the site administrator.');
+        }
+        if (refreshed.mode === 'oauth_active') {
+          return await startCustomOAuthFlow();
+        }
+      }
+
+      if (googleAuth.mode === 'oauth_active') {
+        const syncPopup = openPopupWindow('about:blank');
+        return await startCustomOAuthFlow(syncPopup);
+      }
+
+      // Re-verify live server Google Auth configuration before ever attempting Firebase Auth fallback
+      const liveGoogleConfig = await refreshPublicSettings();
+      if (liveGoogleConfig) {
+        if (liveGoogleConfig.mode === 'disabled' || !liveGoogleConfig.enabled) {
+          throw new Error('Continue with Google is currently disabled by the site administrator.');
+        }
+        if (liveGoogleConfig.mode === 'oauth_active') {
+          return await startCustomOAuthFlow();
+        }
       }
 
       if (googleSignInInFlightRef.current) {
@@ -695,7 +764,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [googleAuth]
+    [googleAuth, refreshPublicSettings]
   );
 
   const signInWithEmail = useCallback(async (email: string, password: string) => {

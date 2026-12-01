@@ -248,8 +248,12 @@ export function mapGooglePopupError(err: unknown): Error {
     return new Error('Google sign-in popup was blocked by your browser. Please allow popups and try again.');
   }
   if (code === 'auth/unauthorized-domain') {
+    const host =
+      typeof window !== 'undefined' && window.location?.hostname
+        ? ` (${window.location.hostname})`
+        : '';
     return new Error(
-      'This domain is not authorized for Google Sign-In in Firebase Authentication settings.'
+      `This domain${host} is not authorized in Firebase Authentication settings. Add it in Firebase Console or enable No-Code Google OAuth in Admin Panel → API & Integrations.`
     );
   }
   if (code === 'auth/web-storage-unsupported') {

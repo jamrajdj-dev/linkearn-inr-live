@@ -471,6 +471,7 @@ async function startServer() {
   });
 
   app.get('/api/public/settings', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const website = vault.getWebsiteSettings();
     const storage = vault.getStorageSettings();
     const adSettings = vault.getAdSettings();
@@ -2528,10 +2529,19 @@ async function startServer() {
       .trim();
     const protoHeader = String(req.headers['x-forwarded-proto'] || '')
       .split(',')[0]
-      .trim();
+      .trim()
+      .toLowerCase();
+    const originHeader = String(req.headers.origin || '').trim();
     if (hostHeader) {
       const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(hostHeader);
-      const proto = protoHeader || (isLocal ? 'http' : req.protocol || 'https');
+      const proto =
+        protoHeader === 'https' || protoHeader === 'http'
+          ? protoHeader
+          : isLocal
+            ? originHeader.startsWith('https://')
+              ? 'https'
+              : 'http'
+            : 'https';
       return `${proto}://${hostHeader}`;
     }
     return process.env.APP_URL?.replace(/\/$/, '') || 'http://localhost:3000';
@@ -2582,6 +2592,7 @@ async function startServer() {
   };
 
   app.get('/api/auth/google/url', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const publicCfg = vault.getPublicGoogleAuthConfig();
     if (!publicCfg.enabled || publicCfg.mode !== 'oauth_active') {
       res.status(403).json({
