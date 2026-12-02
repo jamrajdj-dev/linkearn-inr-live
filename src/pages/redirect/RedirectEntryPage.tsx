@@ -2,14 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, Lock, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../lib/authContext';
 import { AppLink, useRouter } from '../../lib/router';
-import { BrandLogo } from '../../components/BrandLogo';
+import { BrandLogo, isBuiltinBrandLockup } from '../../components/BrandLogo';
 import { CaptchaWidget } from '../../components/CaptchaWidget';
 import { GoogleAdSenseSlot } from '../../components/GoogleAdSenseSlot';
 
 export const REDIRECT_FLOW_STORAGE_KEY = 'le_rflow_token';
 
 export function RedirectEntryPage({ shortCode }: { shortCode: string }) {
-  const { settings, activeCaptcha, darkMode } = useAuth();
+  const { settings, activeCaptcha, publicSettingsLoaded, darkMode } = useAuth();
   const { navigate } = useRouter();
 
   const [loading, setLoading] = useState(true);
@@ -21,6 +21,9 @@ export function RedirectEntryPage({ shortCode }: { shortCode: string }) {
   const [submittingPwd, setSubmittingPwd] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const autoStartedRef = useRef(false);
+  const startedCodeRef = useRef<string | null>(null);
+  const lastResetCodeRef = useRef<string | null>(null);
+  const inFlightRef = useRef(false);
 
   const startRedirectFunnel = useCallback(
     async (pwd?: string, tokenOverride?: string) => {
@@ -29,6 +32,8 @@ export function RedirectEntryPage({ shortCode }: { shortCode: string }) {
         setLoading(false);
         return;
       }
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
       setErrorMsg('');
       const effectiveToken = tokenOverride ?? captchaToken;
       try {
@@ -75,20 +80,34 @@ export function RedirectEntryPage({ shortCode }: { shortCode: string }) {
       } catch {
         setErrorMsg('Network error starting redirect verification. Please try again.');
         setLoading(false);
+      } finally {
+        inFlightRef.current = false;
       }
     },
     [navigate, shortCode, captchaToken, activeCaptcha]
   );
 
   useEffect(() => {
-    autoStartedRef.current = false;
-    setRequiresPassword(false);
-    setPassword('');
-    setCaptchaToken('');
-    setErrorMsg('');
+    if (lastResetCodeRef.current !== shortCode) {
+      lastResetCodeRef.current = shortCode;
+      autoStartedRef.current = false;
+      startedCodeRef.current = null;
+      inFlightRef.current = false;
+      setRequiresPassword(false);
+      setPassword('');
+      setCaptchaToken('');
+      setErrorMsg('');
+    }
+
+    if (!publicSettingsLoaded) {
+      setLoading(true);
+      return;
+    }
 
     if (!activeCaptcha) {
       setNeedsCaptchaChallenge(false);
+      if (startedCodeRef.current === shortCode) return;
+      startedCodeRef.current = shortCode;
       setLoading(true);
       void startRedirectFunnel();
     } else {
@@ -96,15 +115,16 @@ export function RedirectEntryPage({ shortCode }: { shortCode: string }) {
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shortCode, activeCaptcha?.providerId, activeCaptcha?.siteKey]);
+  }, [shortCode, publicSettingsLoaded, activeCaptcha?.providerId, activeCaptcha?.siteKey]);
 
   useEffect(() => {
-    if (!activeCaptcha || !captchaToken || requiresPassword || autoStartedRef.current) return;
+    if (!publicSettingsLoaded || !activeCaptcha || !captchaToken || requiresPassword || autoStartedRef.current) return;
     autoStartedRef.current = true;
+    startedCodeRef.current = shortCode;
     setLoading(true);
     setNeedsCaptchaChallenge(false);
     void startRedirectFunnel(undefined, captchaToken);
-  }, [activeCaptcha, captchaToken, requiresPassword, startRedirectFunnel]);
+  }, [shortCode, publicSettingsLoaded, activeCaptcha, captchaToken, requiresPassword, startRedirectFunnel]);
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,21 +143,22 @@ export function RedirectEntryPage({ shortCode }: { shortCode: string }) {
   return (
     <div className="min-h-[calc(100vh-8rem)] flex items-center justify-center px-4 py-12 bg-slate-50 dark:bg-[#0b0914]">
       <div className="w-full max-w-md bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl p-6 sm:p-8 shadow-sm space-y-5">
-        <div className="flex items-center gap-3">
-          <BrandLogo
-            logoUrl={settings.logoUrl}
-            siteName={settings.siteName || 'LinkEarn'}
-            sizeClass="w-10 h-10"
-            roundedClass="rounded-xl"
-          />
-          <div>
-            <p className="font-display text-base font-bold text-slate-900 dark:text-[#f5f7ff]">
-              {settings.siteName || 'LinkEarn'}
-            </p>
-            <p className="text-xs font-mono text-slate-500 dark:text-[#8b849b]">
-              /go/{shortCode}
-            </p>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BrandLogo
+              logoUrl={settings.logoUrl}
+              siteName={settings.siteName || 'LinkEarn'}
+              heightClass="h-8 sm:h-9"
+            />
+            {!isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') && (
+              <p className="font-display text-base font-bold text-slate-900 dark:text-[#f5f7ff] truncate">
+                {settings.siteName || 'LinkEarn'}
+              </p>
+            )}
           </div>
+          <p className="text-xs font-mono text-slate-500 dark:text-[#8b849b] shrink-0">
+            /go/{shortCode}
+          </p>
         </div>
 
         {loading ? (

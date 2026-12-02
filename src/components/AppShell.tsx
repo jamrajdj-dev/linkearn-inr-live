@@ -34,7 +34,7 @@ import { useI18n } from '../lib/core/i18n';
 import { AppLink, useRouter } from '../lib/router';
 import { sortByCreatedAtDesc } from '../lib/core/sanitize';
 import { apiFetch } from '../lib/sessionMemory';
-import { BrandLogo, UserAvatar } from './BrandLogo';
+import { BrandLogo, isBuiltinBrandLockup, UserAvatar } from './BrandLogo';
 import { GoogleAdSenseSlot } from './GoogleAdSenseSlot';
 import { PageTransition } from './PageMotion';
 import { PayoutCelebrationModal } from './PayoutCelebrationModal';
@@ -282,20 +282,23 @@ export function AppShell({
     <div className="min-h-screen flex bg-slate-50 dark:bg-[#0b0914] text-slate-900 dark:text-[#f5f7ff]">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 border-r border-slate-200 dark:border-[#2a2342] bg-white dark:bg-[#120e1f] shrink-0 sticky top-0 h-screen">
-        <div className="h-16 px-5 border-b border-slate-200 dark:border-[#2a2342] flex items-center justify-between">
+        <div className="h-16 px-5 border-b border-slate-200 dark:border-[#2a2342] flex items-center justify-between gap-2">
           <AppLink
             href="/"
-            className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2.5"
+            className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2 min-w-0"
           >
             <BrandLogo
               logoUrl={settings.logoUrl}
               siteName={settings.siteName || 'LinkEarn'}
-              sizeClass="w-8 h-8"
-              roundedClass="rounded-lg"
+              heightClass="h-8"
             />
-            <span>{settings.siteName || 'LinkEarn'}</span>
+            {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
+              <span className="sr-only">{settings.siteName || 'LinkEarn'}</span>
+            ) : (
+              <span className="truncate">{settings.siteName || 'LinkEarn'}</span>
+            )}
           </AppLink>
-          <span className="px-1.5 py-0.5 rounded bg-[#8a2be2]/15 text-[#7c3aed] dark:text-[#c084fc] text-[10px] font-bold uppercase tracking-wider">
+          <span className="px-1.5 py-0.5 rounded bg-[#8a2be2]/15 text-[#7c3aed] dark:text-[#c084fc] text-[10px] font-bold uppercase tracking-wider shrink-0">
             {currencyMeta.code}
           </span>
         </div>
@@ -435,23 +438,26 @@ export function AppShell({
           className="le-ambient-aurora pointer-events-none absolute top-0 inset-x-0 h-72 bg-[radial-gradient(ellipse_at_top_right,rgba(124,58,237,0.08),transparent_60%),radial-gradient(ellipse_at_top_left,rgba(57,119,255,0.06),transparent_55%)] dark:bg-[radial-gradient(ellipse_at_top_right,rgba(138,43,226,0.16),transparent_60%),radial-gradient(ellipse_at_top_left,rgba(57,119,255,0.12),transparent_55%)]"
         />
         <header className="h-16 border-b border-slate-200 dark:border-[#2a2342] bg-white/90 dark:bg-[#120e1f]/90 backdrop-blur-md px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sticky top-0 z-30">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open dashboard menu"
-              className="lg:hidden w-9 h-9 rounded-lg border border-slate-200 dark:border-[#2a2342] flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0"
+              className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-slate-200 dark:border-[#2a2342] flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <AppLink href="/" className="lg:hidden font-display text-base font-bold text-slate-900 dark:text-[#f5f7ff] truncate flex items-center gap-2">
+            <AppLink href="/" className="lg:hidden font-display text-base font-bold text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2 shrink-0">
               <BrandLogo
                 logoUrl={settings.logoUrl}
                 siteName={settings.siteName || 'LinkEarn'}
-                sizeClass="w-7 h-7"
-                roundedClass="rounded-lg"
+                heightClass="h-6 sm:h-8"
               />
-              <span className="truncate">{settings.siteName || 'LinkEarn'}</span>
+              {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
+                <span className="sr-only">{settings.siteName || 'LinkEarn'}</span>
+              ) : (
+                <span className="truncate max-w-[110px]">{settings.siteName || 'LinkEarn'}</span>
+              )}
             </AppLink>
             <span className="hidden sm:inline lg:hidden text-slate-300 dark:text-[#2a2342]">/</span>
             <h1 className="hidden sm:block font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-[#f5f7ff] truncate">
@@ -459,7 +465,7 @@ export function AppShell({
             </h1>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0 relative">
             <AppLink
               href="/dashboard/withdrawals"
               className="hidden sm:inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg border border-emerald-200 dark:border-[#2ecc71]/30 bg-emerald-50/70 dark:bg-[#2ecc71]/10 text-xs font-mono font-semibold text-[#16a36a] dark:text-[#2ecc71] tabular-nums"
@@ -473,7 +479,7 @@ export function AppShell({
               type="button"
               onClick={toggleDarkMode}
               aria-label="Toggle color theme"
-              className="lg:hidden w-9 h-9 rounded-lg border border-slate-200 dark:border-[#2a2342] flex items-center justify-center text-slate-600 dark:text-[#8b849b] shrink-0"
+              className="lg:hidden w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-slate-200 dark:border-[#2a2342] flex items-center justify-center text-slate-600 dark:text-[#8b849b] shrink-0"
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -482,7 +488,7 @@ export function AppShell({
               type="button"
               aria-label={`Notifications (${unreadCount} unread)`}
               onClick={() => setNotifOpen((v) => !v)}
-              className="relative w-9 h-9 rounded-lg border border-slate-200 dark:border-[#2a2342] flex items-center justify-center text-slate-600 dark:text-[#8b849b] hover:bg-slate-100 dark:hover:bg-[#1a1528] shrink-0"
+              className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-lg border border-slate-200 dark:border-[#2a2342] flex items-center justify-center text-slate-600 dark:text-[#8b849b] hover:bg-slate-100 dark:hover:bg-[#1a1528] shrink-0"
             >
               <Bell className="w-4 h-4" />
               {unreadCount > 0 && (
@@ -496,7 +502,7 @@ export function AppShell({
               href="/dashboard/profile"
               aria-label="View profile"
               title="View profile"
-              className={`inline-flex items-center gap-2 h-9 px-2 sm:px-2.5 rounded-lg border text-xs font-semibold transition-all shrink-0 ${
+              className={`inline-flex items-center gap-2 h-8 sm:h-9 px-1.5 sm:px-2.5 rounded-lg border text-xs font-semibold transition-all shrink-0 ${
                 pathname === '/dashboard/profile'
                   ? 'border-[#8a2be2]/50 bg-[#8a2be2]/12 text-[#7c3aed] dark:text-[#d8b4fe]'
                   : 'border-slate-200 dark:border-[#2a2342] bg-slate-50/70 dark:bg-[#1a1528] text-slate-700 dark:text-slate-200 hover:border-[#8a2be2]/45'
@@ -521,7 +527,7 @@ export function AppShell({
 
             <AppLink
               href="/dashboard/links"
-              className="le-btn-shine inline-flex items-center gap-1 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-r from-[#8a2be2] to-[#3977ff] hover:opacity-95 rounded-lg whitespace-nowrap shrink-0"
+              className="le-btn-shine inline-flex items-center gap-1 px-2 sm:px-3.5 h-8 sm:h-9 text-xs font-semibold text-white bg-gradient-to-r from-[#8a2be2] to-[#3977ff] hover:opacity-95 rounded-lg whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Shorten<span className="hidden sm:inline"> URL</span></span>
@@ -658,15 +664,18 @@ export function AppShell({
             <div className="h-16 px-4 border-b border-slate-200 dark:border-[#2a2342] flex items-center justify-between">
               <AppLink
                 href="/"
-                className="font-display text-base font-bold text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2"
+                className="font-display text-base font-bold text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2 min-w-0"
               >
                 <BrandLogo
                   logoUrl={settings.logoUrl}
                   siteName={settings.siteName || 'LinkEarn'}
-                  sizeClass="w-7 h-7"
-                  roundedClass="rounded-lg"
+                  heightClass="h-8"
                 />
-                <span>{settings.siteName || 'LinkEarn'}</span>
+                {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
+                  <span className="sr-only">{settings.siteName || 'LinkEarn'}</span>
+                ) : (
+                  <span className="truncate">{settings.siteName || 'LinkEarn'}</span>
+                )}
               </AppLink>
               <button
                 type="button"

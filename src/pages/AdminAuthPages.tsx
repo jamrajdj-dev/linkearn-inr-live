@@ -79,12 +79,11 @@ export function AdminSetupPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[radial-gradient(ellipse_at_top,#1f1646_0%,#0b0914_65%)] px-4 py-12">
       <MotionCard highlight className="max-w-md w-full bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl p-7 space-y-6 shadow-xl shadow-slate-200/60 dark:shadow-black/50">
-        <div className="flex items-center gap-3">
+        <div className="space-y-3">
           <BrandLogo
             logoUrl={settings.logoUrl}
             siteName={settings.siteName || 'LinkEarn'}
-            sizeClass="w-10 h-10"
-            roundedClass="rounded-xl"
+            heightClass="h-9"
             variant="admin"
           />
           <div>

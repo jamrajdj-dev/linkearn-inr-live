@@ -52,7 +52,7 @@ import {
   isSectionPermitted,
 } from '../lib/core/rbac';
 import { AppLink, useRouter } from '../lib/router';
-import { BrandLogo, DEFAULT_BRAND_LOGO_URL } from '../components/BrandLogo';
+import { BrandLogo, DEFAULT_BRAND_LOGO_URL, isBuiltinBrandLockup } from '../components/BrandLogo';
 import { useToast } from '../components/ToastProvider';
 import { PageTransition } from '../components/PageMotion';
 import { AdminIntegrationsSection } from './AdminIntegrationsSection';
@@ -691,15 +691,22 @@ export function AdminPanel({
       >
         <div className="h-16 px-3.5 border-b border-slate-200 dark:border-[#2a2342] flex items-center justify-between gap-2">
           {!sidebarCollapsed && (
-            <AppLink href="/admin/dashboard" className="font-display text-base font-bold flex items-center gap-2 truncate">
+            <AppLink href="/admin/dashboard" className="font-display text-base font-bold flex items-center gap-2 min-w-0">
               <BrandLogo
                 logoUrl={websiteForm.logoUrl || settings.logoUrl}
                 siteName={websiteForm.siteName || 'LinkEarn'}
-                sizeClass="w-7 h-7"
-                roundedClass="rounded-lg"
+                heightClass="h-7 sm:h-8"
                 variant="admin"
               />
-              <span>{websiteForm.siteName || 'LinkEarn'} Admin</span>
+              {!isBuiltinBrandLockup(
+                websiteForm.logoUrl || settings.logoUrl,
+                websiteForm.siteName || 'LinkEarn'
+              ) && (
+                <span className="truncate">{websiteForm.siteName || 'LinkEarn'}</span>
+              )}
+              <span className="px-1.5 py-0.5 rounded bg-[#8a2be2]/15 text-[#7c3aed] dark:text-[#c084fc] text-[10px] font-mono uppercase tracking-wider shrink-0">
+                Admin
+              </span>
             </AppLink>
           )}
           <button
@@ -743,15 +750,16 @@ export function AdminPanel({
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="w-72 bg-white dark:bg-[#120e1f] h-full p-4 overflow-y-auto border-r border-slate-200 dark:border-[#2a2342]">
             <div className="flex items-center justify-between mb-4">
-              <span className="font-display font-bold flex items-center gap-2">
+              <span className="font-display font-bold flex items-center gap-2 min-w-0">
                 <BrandLogo
                   logoUrl={websiteForm.logoUrl || settings.logoUrl}
                   siteName={websiteForm.siteName || 'LinkEarn'}
-                  sizeClass="w-7 h-7"
-                  roundedClass="rounded-lg"
+                  heightClass="h-7"
                   variant="admin"
                 />
-                <span>Super Admin Menu</span>
+                <span className="px-1.5 py-0.5 rounded bg-[#8a2be2]/15 text-[#7c3aed] dark:text-[#c084fc] text-[10px] font-mono uppercase tracking-wider shrink-0">
+                  Admin
+                </span>
               </span>
               <button type="button" onClick={() => setMobileMenuOpen(false)}>
                 <X className="w-5 h-5" />
@@ -1623,13 +1631,15 @@ export function AdminPanel({
                   Website Brand Logo, Withdrawal Limits, Click Rates &amp; Commission Settings
                 </h2>
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-[#2a2342] bg-slate-50/80 dark:bg-[#120e1f] flex flex-col sm:flex-row sm:items-center gap-4">
-                  <div className="flex items-center gap-3 shrink-0">
-                    <BrandLogo
-                      logoUrl={websiteForm.logoUrl}
-                      siteName={websiteForm.siteName || 'LinkEarn'}
-                      sizeClass="w-14 h-14"
-                      roundedClass="rounded-xl"
-                    />
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+                    <div className="px-3 py-2 rounded-lg bg-[#0b0914] inline-flex items-center justify-center">
+                      <BrandLogo
+                        logoUrl={websiteForm.logoUrl}
+                        siteName={websiteForm.siteName || 'LinkEarn'}
+                        heightClass="h-9"
+                        forceDark
+                      />
+                    </div>
                     <div className="text-[11px] text-slate-500 dark:text-[#8b849b]">
                       <p className="font-semibold text-slate-900 dark:text-[#f5f7ff]">Live Global Logo</p>
                       <p>Used across header, footer, login, dashboard, /r/*, and favicon.</p>

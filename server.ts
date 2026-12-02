@@ -1741,7 +1741,7 @@ async function startServer() {
       session.adImpressionsRecordedSteps.push(0);
     }
 
-    if (!session.rewardCredited) {
+    if (session.targetType === 'url' && !session.rewardCredited) {
       if (vault.getApiShortLinkByCode(shortCode)) {
         const ua = String(req.headers['user-agent'] || '');
         const device = /mobile|android|iphone/i.test(ua)
@@ -1771,10 +1771,10 @@ async function startServer() {
           country: String(req.headers['cf-ipcountry'] || 'IN').slice(0, 2).toUpperCase(),
           ip: getClientIp(req),
           enforceCooldown: true,
-          transactionType: session.targetType === 'file' ? 'file_earning' : 'link_earning',
+          transactionType: 'link_earning',
         });
+        session.rewardCredited = true;
       }
-      session.rewardCredited = true;
     }
     vault.saveRedirectFlowSession(session);
 
@@ -1854,33 +1854,59 @@ async function startServer() {
         res.status(404).json({ error: 'File unavailable for download.' });
         return;
       }
-      const ipHash = crypto
-        .createHash('sha256')
-        .update(getClientIp(req))
-        .digest('hex')
-        .slice(0, 16);
+
+      const clientIp = getClientIp(req);
       const ua = String(req.headers['user-agent'] || '');
       const device = /mobile|android|iphone/i.test(ua)
         ? 'Mobile'
         : /ipad|tablet/i.test(ua)
           ? 'Tablet'
           : 'Desktop';
+      const browser = /edg/i.test(ua)
+        ? 'Edge'
+        : /firefox/i.test(ua)
+          ? 'Firefox'
+          : /safari/i.test(ua) && !/chrome/i.test(ua)
+            ? 'Safari'
+            : /chrome/i.test(ua)
+              ? 'Chrome'
+              : 'Other';
+      const country = String(req.headers['cf-ipcountry'] || 'IN').slice(0, 2).toUpperCase();
 
-      vault.recordDownloadEvent({
-        eventId: `dl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
-        shortCode: file.shortCode,
-        fileId: file.fileId,
-        ownerId: file.ownerId,
-        status: session.isEligible
+      let rewardCredited = false;
+      let creditedPaise = 0;
+      let rewardStatus: 'valid' | 'invalid' | 'duplicate' | 'bot_blocked' | 'already_credited' =
+        'already_credited';
+
+      if (!session.rewardCredited && !usedUnlockSessionIds.has(session.sessionId)) {
+        usedUnlockSessionIds.add(session.sessionId);
+        session.rewardCredited = true;
+        vault.saveRedirectFlowSession(session);
+
+        const baseStatus: 'valid' | 'duplicate' | 'bot_blocked' = session.isEligible
           ? 'valid'
-          : session.fraudStatus === 'bot_blocked' || /bot|headless|proxy|anonymizer/i.test(session.fraudReason || '')
+          : session.fraudStatus === 'bot_blocked' ||
+              /bot|headless|proxy|anonymizer/i.test(session.fraudReason || '')
             ? 'bot_blocked'
-            : 'duplicate',
-        reason: session.fraudReason || 'Verified 8-step download unlocked',
-        ipHash,
-        device,
-        createdAt: new Date().toISOString(),
-      });
+            : 'duplicate';
+
+        const creditOutcome = vault.recordFileDownloadCredit({
+          shortCode: file.shortCode,
+          fileId: file.fileId,
+          ownerId: file.ownerId,
+          status: baseStatus,
+          reason: session.fraudReason || 'Verified download unlocked after steps',
+          device,
+          browser,
+          country,
+          ip: clientIp,
+          eventId: `dl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+          enforceCooldown: true,
+        });
+        rewardCredited = creditOutcome.earnedPaise > 0;
+        creditedPaise = creditOutcome.earnedPaise;
+        rewardStatus = creditOutcome.recordedStatus;
+      }
 
       const downloadNonce = crypto.randomBytes(12).toString('hex');
       const downloadToken = signPayload({
@@ -1898,14 +1924,61 @@ async function startServer() {
         fileName: file.originalName || file.sanitizedName,
         sanitizedName: file.sanitizedName,
         expiresInSeconds: 300,
+        rewardCredited,
+        creditedPaise,
+        rewardStatus,
       });
       return;
+    }
+
+    let urlRewardCredited = false;
+    let urlCreditedPaise = 0;
+    if (!session.rewardCredited && !usedUnlockSessionIds.has(session.sessionId)) {
+      usedUnlockSessionIds.add(session.sessionId);
+      if (vault.getApiShortLinkByCode(shortCode)) {
+        const ua = String(req.headers['user-agent'] || '');
+        const device = /mobile|android|iphone/i.test(ua)
+          ? 'Mobile'
+          : /ipad|tablet/i.test(ua)
+            ? 'Tablet'
+            : 'Desktop';
+        const browser = /edg/i.test(ua)
+          ? 'Edge'
+          : /firefox/i.test(ua)
+            ? 'Firefox'
+            : /safari/i.test(ua) && !/chrome/i.test(ua)
+              ? 'Safari'
+              : /chrome/i.test(ua)
+                ? 'Chrome'
+                : 'Other';
+        const clickStatus = session.isEligible
+          ? 'valid'
+          : session.fraudStatus === 'bot_blocked' || /bot|headless|proxy|anonymizer/i.test(session.fraudReason || '')
+            ? 'bot_blocked'
+            : 'duplicate';
+        const outcome = vault.recordShortLinkClick({
+          shortCode,
+          status: clickStatus,
+          device,
+          browser,
+          country: String(req.headers['cf-ipcountry'] || 'IN').slice(0, 2).toUpperCase(),
+          ip: getClientIp(req),
+          enforceCooldown: true,
+          transactionType: 'link_earning',
+        });
+        urlRewardCredited = outcome.earnedPaise > 0;
+        urlCreditedPaise = outcome.earnedPaise;
+      }
+      session.rewardCredited = true;
+      vault.saveRedirectFlowSession(session);
     }
 
     res.json({
       ok: true,
       targetType: 'url',
       destinationUrl: session.destinationUrl,
+      rewardCredited: urlRewardCredited,
+      creditedPaise: urlCreditedPaise,
     });
   });
 
@@ -2346,11 +2419,6 @@ async function startServer() {
     }
 
     const clientIp = getClientIp(req);
-    const ipHash = crypto
-      .createHash('sha256')
-      .update(clientIp)
-      .digest('hex')
-      .slice(0, 16);
     const ua = String(req.headers['user-agent'] || '');
     const device = /mobile|android|iphone/i.test(ua)
       ? 'Mobile'
@@ -2372,36 +2440,18 @@ async function startServer() {
       ? 'bot_blocked'
       : 'duplicate';
 
-    let finalDownloadStatus: 'valid' | 'invalid' | 'duplicate' | 'bot_blocked' = baseStatus;
-    if (vault.getApiShortLinkByCode(file.shortCode)) {
-      const clickOutcome = vault.recordShortLinkClick({
-        shortCode: file.shortCode,
-        status: baseStatus,
-        device,
-        browser,
-        country: String(req.headers['cf-ipcountry'] || 'IN').slice(0, 2).toUpperCase(),
-        ip: clientIp,
-        enforceCooldown: true,
-        transactionType: 'file_earning',
-      });
-      finalDownloadStatus = clickOutcome.recordedStatus;
-    } else if (finalDownloadStatus === 'valid' && vault.isWithinClickCooldown(clientIp, file.shortCode)) {
-      finalDownloadStatus = 'duplicate';
-    }
-
-    vault.recordDownloadEvent({
-      eventId: `dl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+    const creditOutcome = vault.recordFileDownloadCredit({
       shortCode: file.shortCode,
       fileId: file.fileId,
       ownerId: file.ownerId,
-      status: finalDownloadStatus === 'invalid' ? 'duplicate' : finalDownloadStatus,
-      reason:
-        finalDownloadStatus !== baseStatus
-          ? 'Duplicate visitor session within cooldown window.'
-          : decodedSession.fraudReason || 'Verified download unlocked after countdown',
-      ipHash,
+      status: baseStatus,
+      reason: decodedSession.fraudReason || 'Verified download unlocked after countdown',
       device,
-      createdAt: new Date().toISOString(),
+      browser,
+      country: String(req.headers['cf-ipcountry'] || 'IN').slice(0, 2).toUpperCase(),
+      ip: clientIp,
+      eventId: `dl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+      enforceCooldown: true,
     });
 
     const downloadNonce = crypto.randomBytes(12).toString('hex');
@@ -2419,6 +2469,9 @@ async function startServer() {
       fileName: file.originalName || file.sanitizedName,
       sanitizedName: file.sanitizedName,
       expiresInSeconds: 300,
+      rewardCredited: creditOutcome.earnedPaise > 0,
+      creditedPaise: creditOutcome.earnedPaise,
+      rewardStatus: creditOutcome.recordedStatus,
     });
   });
 

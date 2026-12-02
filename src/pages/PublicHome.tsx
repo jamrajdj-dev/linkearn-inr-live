@@ -16,6 +16,7 @@ import { useAuth } from '../lib/authContext';
 import { useI18n } from '../lib/core/i18n';
 import { formatINR, getCurrencyMeta } from '../lib/core/economics';
 import { AppLink, useRouter } from '../lib/router';
+import { BrandLogo } from '../components/BrandLogo';
 import { GoogleAdSenseSlot } from '../components/GoogleAdSenseSlot';
 import { LiveCpmBanner } from '../components/LiveCpmBanner';
 import {
@@ -557,7 +558,12 @@ export function PublicHome() {
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
         <ScrollRevealBlock>
           <div className="le-highlight-card le-structured-box bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-            <div className="max-w-xl">
+            <div className="max-w-xl space-y-2.5">
+              <BrandLogo
+                logoUrl={settings.logoUrl}
+                siteName={settings.siteName || 'LinkEarn'}
+                heightClass="h-8"
+              />
               <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-[#f5f7ff]">
                 {t('cta_title')}
               </h2>

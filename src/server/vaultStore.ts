@@ -84,8 +84,7 @@ import {
   verifyTotpCode,
 } from './cryptoVault.ts';
 
-export const DEFAULT_BRAND_LOGO_URL =
-  'https://i.ibb.co/wNXsQkK8/Picsart-26-11-24-21-07-53-933.webp';
+export const DEFAULT_BRAND_LOGO_URL = '/assets/linkearn-logo.png';
 
 export const DEFAULT_AUTHORIZED_GOOGLE_ADMIN_EMAIL = 'avijit86259779@gmail.com';
 
@@ -4669,10 +4668,16 @@ export class VaultStore {
     }
 
     if (earnedPaise > 0) {
-      const owner = this.state.users.find((u) => u.id === link.ownerId);
-      if (owner && owner.status === 'active') {
+      const owner = this.state.users.find(
+        (u) => u.id === link.ownerId || (u.firebaseUid && u.firebaseUid === link.ownerId)
+      );
+      const canCredit = owner
+        ? owner.status === 'active'
+        : Boolean(link.ownerId && link.ownerId !== 'platform-sample' && link.ownerId !== 'anonymous');
+      if (canCredit) {
+        const targetUid = owner?.id || link.ownerId;
         this.creditUserWallet({
-          userId: owner.id,
+          userId: targetUid,
           amountPaise: earnedPaise,
           type: txType,
           reference: link.shortCode,
@@ -4681,7 +4686,7 @@ export class VaultStore {
               ? `Verified file download earning (${cleanCountry}) on /go/${link.shortCode}`
               : `Verified click earning (${cleanCountry}) on /go/${link.shortCode}`,
         });
-        if (owner.referredByUid && this.state.websiteSettings.referralEnabled) {
+        if (owner?.referredByUid && this.state.websiteSettings.referralEnabled) {
           const refPct = this.state.websiteSettings.referralCommissionPct ?? 10;
           const bonus = Math.floor((earnedPaise * refPct) / 100);
           if (bonus > 0) {
@@ -4690,6 +4695,168 @@ export class VaultStore {
               amountPaise: bonus,
               type: 'referral_bonus',
               reference: link.shortCode,
+              note: `Referral commission (${refPct}%) from ${owner.username}`,
+            });
+          }
+        }
+      } else {
+        this.persist();
+      }
+    } else {
+      this.persist();
+    }
+
+    return { earnedPaise, recordedStatus: effectiveStatus };
+  }
+
+  /**
+   * Records a verified file download attempt and immediately credits the creator/uploader wallet
+   * when traffic passes eligibility, daily-cap, and cooldown validation (default ₹0.20 for ₹200 CPM),
+   * regardless of whether an apiShortLinks companion record is present.
+   */
+  recordFileDownloadCredit(params: {
+    shortCode: string;
+    fileId: string;
+    ownerId: string;
+    status: 'valid' | 'invalid' | 'duplicate' | 'bot_blocked';
+    reason: string;
+    device: string;
+    browser: string;
+    country: string;
+    ip: string;
+    eventId?: string;
+    enforceCooldown?: boolean;
+  }): { earnedPaise: number; recordedStatus: 'valid' | 'invalid' | 'duplicate' | 'bot_blocked' } {
+    const file =
+      this.state.uploadedFiles.find((f) => f.shortCode === params.shortCode) ||
+      this.state.uploadedFiles.find((f) => f.fileId === params.fileId);
+    const link = this.state.apiShortLinks.find((l) => l.shortCode === params.shortCode);
+    const resolvedOwnerId = file?.ownerId || link?.ownerId || params.ownerId;
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const todayUtcPrefix = nowIso.slice(0, 10);
+    const ipHash = this.hashIp(params.ip);
+    const enforceCooldown = params.enforceCooldown ?? true;
+
+    let effectiveStatus: 'valid' | 'invalid' | 'duplicate' | 'bot_blocked' = params.status;
+    let effectiveReason = params.reason || 'Verified download unlocked';
+
+    if (
+      effectiveStatus === 'valid' &&
+      isIpDailyCapExceeded({
+        clicks: this.state.linkClicks,
+        ipHash,
+        todayUtcPrefix,
+        maxDailyClicksPerIp: this.state.adSettings?.maxDailyClicksPerIp,
+      })
+    ) {
+      effectiveStatus = 'duplicate';
+      effectiveReason = 'Daily click limit per IP address reached.';
+    }
+
+    if (
+      effectiveStatus === 'valid' &&
+      enforceCooldown &&
+      this.isWithinClickCooldown(params.ip, params.shortCode, nowMs)
+    ) {
+      effectiveStatus = 'duplicate';
+      effectiveReason = 'Duplicate visitor session within cooldown window.';
+    }
+
+    const isValid = effectiveStatus === 'valid';
+    const cleanCountry = (params.country || 'IN').slice(0, 2).toUpperCase();
+    const ratePaise = computeEffectiveClickPaise({
+      country: cleanCountry,
+      websiteClickRatePaise: this.state.websiteSettings.clickRatePaise,
+      adSettings: this.state.adSettings,
+    });
+    const earnedPaise = isValid ? ratePaise : 0;
+
+    if (file) {
+      file.downloadCount = (file.downloadCount || 0) + 1;
+      if (isValid) {
+        file.eligibleDownloads = (file.eligibleDownloads || 0) + 1;
+        file.earningsPaise = (file.earningsPaise || 0) + earnedPaise;
+      } else {
+        file.blockedDownloads = (file.blockedDownloads || 0) + 1;
+      }
+      file.updatedAt = nowIso;
+    }
+
+    if (link) {
+      link.totalClicks = (link.totalClicks || 0) + 1;
+      link.downloadCount = (link.downloadCount || 0) + 1;
+      if (isValid) {
+        link.eligibleClicks = (link.eligibleClicks || 0) + 1;
+        link.earningsPaise = (link.earningsPaise || 0) + earnedPaise;
+      } else {
+        link.invalidClicks = (link.invalidClicks || 0) + 1;
+      }
+      link.updatedAt = nowIso;
+    }
+
+    this.state.downloadEvents.unshift({
+      eventId: params.eventId || `dl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+      shortCode: params.shortCode,
+      fileId: file?.fileId || params.fileId,
+      ownerId: resolvedOwnerId,
+      status: effectiveStatus === 'invalid' ? 'duplicate' : effectiveStatus,
+      reason: effectiveReason,
+      ipHash,
+      device: params.device || 'Desktop',
+      createdAt: nowIso,
+    });
+    if (this.state.downloadEvents.length > 500) {
+      this.state.downloadEvents.length = 500;
+    }
+
+    this.state.linkClicks.unshift({
+      clickId: `clk_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
+      shortCode: params.shortCode,
+      ownerId: resolvedOwnerId,
+      status: effectiveStatus,
+      device: params.device || 'Desktop',
+      browser: params.browser || 'Chrome',
+      country: cleanCountry,
+      earnedPaise,
+      ipHash,
+      createdAt: nowIso,
+    });
+    if (this.state.linkClicks.length > 2000) {
+      this.state.linkClicks.length = 2000;
+    }
+
+    if (earnedPaise > 0) {
+      const owner = this.state.users.find(
+        (u) => u.id === resolvedOwnerId || (u.firebaseUid && u.firebaseUid === resolvedOwnerId)
+      );
+      const canCredit = owner
+        ? owner.status === 'active'
+        : Boolean(
+            resolvedOwnerId &&
+              resolvedOwnerId !== 'platform-sample' &&
+              resolvedOwnerId !== 'anonymous'
+          );
+
+      if (canCredit) {
+        const targetUid = owner?.id || resolvedOwnerId;
+        this.creditUserWallet({
+          userId: targetUid,
+          amountPaise: earnedPaise,
+          type: 'file_earning',
+          reference: params.shortCode,
+          note: `Verified file download earning (${cleanCountry}) on /go/${params.shortCode}`,
+        });
+        if (owner?.referredByUid && this.state.websiteSettings.referralEnabled) {
+          const refPct = this.state.websiteSettings.referralCommissionPct ?? 10;
+          const bonus = Math.floor((earnedPaise * refPct) / 100);
+          if (bonus > 0) {
+            this.creditUserWallet({
+              userId: owner.referredByUid,
+              amountPaise: bonus,
+              type: 'referral_bonus',
+              reference: params.shortCode,
               note: `Referral commission (${refPct}%) from ${owner.username}`,
             });
           }

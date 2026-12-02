@@ -81,9 +81,12 @@ export function isIpShortCodeCooldownActive(params: {
   return false;
 }
 
+const TRUSTED_PAAS_VIA_PATTERN =
+  /^(?:\d+\.\d+\s+(?:google|cloudflare|vegur|caddy|render|fly|heroku|fastly|cloudfront)(?:\s*\([^)]*\))?(?:,\s*)?)+$/i;
+
 /**
  * Inspects HTTP request headers for explicit proxy/VPN/anonymizer signatures without
- * falsely flagging standard single-hop load balancers (such as Cloud Run's single X-Forwarded-For hop).
+ * falsely flagging standard CDN/PaaS reverse proxies (such as Cloud Run, Render, or Cloudflare).
  */
 export function detectProxyTraffic(
   headers: Record<string, string | string[] | undefined>
@@ -94,9 +97,8 @@ export function detectProxyTraffic(
     return typeof raw === 'string' ? raw.trim() : '';
   };
 
-  const proxyIndicatorHeaders = [
-    'via',
-    'forwarded',
+  // Explicit VPN / Tor / anonymizer headers are always flagged
+  const explicitAnonymizerHeaders = [
     'proxy-connection',
     'x-proxy-id',
     'x-tor',
@@ -104,17 +106,42 @@ export function detectProxyTraffic(
     'x-anonymous-proxy',
   ];
 
-  for (const h of proxyIndicatorHeaders) {
+  for (const h of explicitAnonymizerHeaders) {
     const val = getHeader(h);
     if (val.length > 0) {
-      if (h === 'via' && /^1\.1\s+google$/i.test(val)) {
-        continue;
-      }
       return {
         isProxy: true,
         reason: `Proxy or anonymizer traffic header detected (${h}).`,
       };
     }
+  }
+
+  const viaVal = getHeader('via');
+  const hasTrustedVia = viaVal.length > 0 && TRUSTED_PAAS_VIA_PATTERN.test(viaVal);
+  if (viaVal.length > 0 && !hasTrustedVia) {
+    return {
+      isProxy: true,
+      reason: 'Proxy or anonymizer traffic header detected (via).',
+    };
+  }
+
+  const hasTrustedEdgeHeader =
+    getHeader('cf-ray').length > 0 ||
+    getHeader('cf-connecting-ip').length > 0 ||
+    getHeader('true-client-ip').length > 0 ||
+    getHeader('x-render-origin-server').length > 0 ||
+    getHeader('render-proxy').length > 0 ||
+    getHeader('x-cloud-trace-context').length > 0 ||
+    getHeader('fly-request-id').length > 0 ||
+    getHeader('x-vercel-id').length > 0 ||
+    hasTrustedVia;
+
+  const forwardedVal = getHeader('forwarded');
+  if (forwardedVal.length > 0 && !hasTrustedEdgeHeader) {
+    return {
+      isProxy: true,
+      reason: 'Proxy or anonymizer traffic header detected (forwarded).',
+    };
   }
 
   const xff = getHeader('x-forwarded-for');
@@ -123,7 +150,8 @@ export function detectProxyTraffic(
       .split(',')
       .map((s) => s.trim())
       .filter((s) => s.length > 0 && s !== '127.0.0.1' && s !== '::1');
-    if (hops.length >= 3) {
+    const maxAllowedHops = hasTrustedEdgeHeader ? 4 : 2;
+    if (hops.length > maxAllowedHops) {
       return {
         isProxy: true,
         reason: 'Multi-hop proxy chain detected in forwarded traffic.',

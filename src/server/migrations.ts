@@ -11,7 +11,7 @@ export interface VaultMigrationRecord {
   appliedAt: string;
 }
 
-export const CURRENT_VAULT_SCHEMA_VERSION = 16;
+export const CURRENT_VAULT_SCHEMA_VERSION = 17;
 
 interface MigrationStep {
   version: number;
@@ -186,8 +186,7 @@ const MIGRATIONS: MigrationStep[] = [
     description: 'Set default brand logo URL in websiteSettings when not explicitly configured.',
     apply: (state) => {
       if (state.websiteSettings && !state.websiteSettings.logoUrl) {
-        state.websiteSettings.logoUrl =
-          'https://i.ibb.co/wNXsQkK8/Picsart-26-11-24-21-07-53-933.webp';
+        state.websiteSettings.logoUrl = '/assets/linkearn-logo.png';
       }
     },
   },
@@ -504,6 +503,24 @@ const MIGRATIONS: MigrationStep[] = [
           state.adSettings.countryRatesPaise.GLOBAL === 30000
         ) {
           state.adSettings.countryRatesPaise.GLOBAL = state.adSettings.globalCpmPaise || 20000;
+        }
+      }
+    },
+  },
+  {
+    version: 17,
+    id: '017_transparent_png_brand_logo',
+    description:
+      'Upgrade untouched legacy WebP brand logo defaults to the transparent PNG /assets/linkearn-logo.png while keeping custom admin logos intact.',
+    apply: (state) => {
+      if (state.websiteSettings) {
+        const currentLogo = (state.websiteSettings.logoUrl || '').trim();
+        if (
+          !currentLogo ||
+          currentLogo === 'https://i.ibb.co/wNXsQkK8/Picsart-26-11-24-21-07-53-933.webp' ||
+          currentLogo === 'https://i.ibb.co/6R7jnVmm/Screenshot-20261202-222935.webp'
+        ) {
+          state.websiteSettings.logoUrl = '/assets/linkearn-logo.png';
         }
       }
     },

@@ -5,7 +5,7 @@ import { useAuth } from '../lib/authContext';
 import { getCurrencyMeta } from '../lib/core/economics';
 import { useI18n } from '../lib/core/i18n';
 import { AppLink, useRouter } from '../lib/router';
-import { BrandLogo } from './BrandLogo';
+import { BrandLogo, isBuiltinBrandLockup } from './BrandLogo';
 import { GoogleAdSenseSlot } from './GoogleAdSenseSlot';
 import { PageTransition } from './PageMotion';
 import { SiteAdSlot } from './SiteAdSlot';
@@ -43,10 +43,13 @@ export function PublicLayout({
             <BrandLogo
               logoUrl={settings.logoUrl}
               siteName={settings.siteName || 'LinkEarn'}
-              sizeClass="w-8 h-8"
-              roundedClass="rounded-lg"
+              heightClass="h-8 sm:h-9"
             />
-            <span>{settings.siteName || 'LinkEarn'}</span>
+            {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
+              <span className="sr-only">{settings.siteName || 'LinkEarn'}</span>
+            ) : (
+              <span>{settings.siteName || 'LinkEarn'}</span>
+            )}
           </AppLink>
 
           <nav
@@ -183,10 +186,13 @@ export function PublicLayout({
                 <BrandLogo
                   logoUrl={settings.logoUrl}
                   siteName={settings.siteName || 'LinkEarn'}
-                  sizeClass="w-8 h-8"
-                  roundedClass="rounded-lg"
+                  heightClass="h-9"
                 />
-                <span>{settings.siteName || 'LinkEarn'}</span>
+                {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
+                  <span className="sr-only">{settings.siteName || 'LinkEarn'}</span>
+                ) : (
+                  <span>{settings.siteName || 'LinkEarn'}</span>
+                )}
               </div>
               <p className="text-sm text-slate-600 dark:text-[#8b849b] leading-relaxed">
                 {settings.tagline ||

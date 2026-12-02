@@ -109,6 +109,7 @@ interface AuthContextValue {
   activeCpmPaise: number;
   perCompletionPaise: number;
   activeCaptcha: PublicCaptchaConfig | null;
+  publicSettingsLoaded: boolean;
   googleAuth: PublicGoogleAuthConfig;
   loading: boolean;
   isGoogleAdminRedirect: boolean;
@@ -183,6 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<AdminSettings>(DEFAULT_ADMIN_SETTINGS);
   const [adSettings, setAdSettings] = useState<PublicAdRateSettings>(DEFAULT_AD_RATE_SETTINGS);
   const [activeCaptcha, setActiveCaptcha] = useState<PublicCaptchaConfig | null>(null);
+  const [publicSettingsLoaded, setPublicSettingsLoaded] = useState(false);
   const [googleAuth, setGoogleAuth] = useState<PublicGoogleAuthConfig>({
     mode: 'firebase_fallback',
     enabled: true,
@@ -254,6 +256,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return null;
     } catch {
       return null;
+    } finally {
+      setPublicSettingsLoaded(true);
     }
   }, []);
 
@@ -279,6 +283,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const effectiveLogo = (settings.logoUrl || DEFAULT_BRAND_LOGO_URL).trim();
+    const isDefaultLogo = effectiveLogo === DEFAULT_BRAND_LOGO_URL;
     if (effectiveLogo) {
       let iconEl = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
       if (!iconEl) {
@@ -286,7 +291,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         iconEl.rel = 'icon';
         document.head.appendChild(iconEl);
       }
-      iconEl.href = effectiveLogo;
+      iconEl.href = isDefaultLogo ? '/assets/linkearn-icon.png' : effectiveLogo;
+      iconEl.type = isDefaultLogo ? 'image/png' : iconEl.type || 'image/png';
 
       const ogImg = document.querySelector<HTMLMetaElement>('meta[property="og:image"]');
       if (ogImg) ogImg.content = effectiveLogo;
@@ -868,6 +874,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         activeCpmPaise,
         perCompletionPaise,
         activeCaptcha,
+        publicSettingsLoaded,
         googleAuth,
         loading,
         isGoogleAdminRedirect,

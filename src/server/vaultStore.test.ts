@@ -669,5 +669,108 @@ test('VaultStore separates short-link deletion from file deletion and isolates u
   }
 });
 
+test('VaultStore recordFileDownloadCredit credits ₹0.20 (20 paise) on download and enforces cooldown replay protection', async () => {
+  const { dir, store } = createTempVault();
+  try {
+    const reg = await store.registerUser({
+      fullName: 'Creator One',
+      username: 'creatorone',
+      email: 'creator@example.com',
+      mobileNumber: '9876543210',
+      password: 'CreatorPassword123',
+      confirmPassword: 'CreatorPassword123',
+      ip: '203.0.113.1',
+      userAgent: 'Mozilla/5.0 Test',
+    });
+    assert.equal(reg.ok, true);
+    const creatorId = reg.user!.id;
+
+    // Default global CPM is ₹200 / 1,000 => 20 paise per completion
+    assert.equal(store.getAdSettings().globalCpmPaise, 20000);
+    assert.equal(store.getUserWallet(creatorId).availableBalancePaise, 0);
+
+    const now = new Date().toISOString();
+    store.saveUploadedFileRecord({
+      fileId: 'fil_reward_1',
+      shortCode: 'dl20p',
+      ownerId: creatorId,
+      ownerEmail: 'creator@example.com',
+      originalName: 'sample-pack.zip',
+      sanitizedName: 'sample-pack.zip',
+      extension: '.zip',
+      category: 'archives',
+      mimeType: 'application/zip',
+      sizeBytes: 4096,
+      sha256: 'hash20p',
+      storageProvider: 'local_private',
+      storageKey: 'files/dl20p.zip',
+      scanStatus: 'clean',
+      scanDetails: 'OK',
+      status: 'active',
+      hasPassword: false,
+      downloadCount: 0,
+      eligibleDownloads: 0,
+      blockedDownloads: 0,
+      shareCount: 0,
+      shortLinkDeleted: false,
+      earningsPaise: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    // Credit works cleanly even if apiShortLinks record is absent or separate
+    const first = store.recordFileDownloadCredit({
+      shortCode: 'dl20p',
+      fileId: 'fil_reward_1',
+      ownerId: creatorId,
+      status: 'valid',
+      reason: 'Verified download unlocked',
+      device: 'Desktop',
+      browser: 'Chrome',
+      country: 'IN',
+      ip: '203.0.113.10',
+    });
+    assert.equal(first.recordedStatus, 'valid');
+    assert.equal(first.earnedPaise, 20);
+
+    const walletAfterFirst = store.getUserWallet(creatorId);
+    assert.equal(walletAfterFirst.availableBalancePaise, 20);
+    assert.equal(walletAfterFirst.totalEarningsPaise, 20);
+    assert.equal(walletAfterFirst.todayEarningsPaise, 20);
+
+    const txs = store.listWalletTransactions(creatorId, 10);
+    assert.equal(txs.length, 1);
+    assert.equal(txs[0].type, 'file_earning');
+    assert.equal(txs[0].direction, 'credit');
+    assert.equal(txs[0].amountPaise, 20);
+    assert.equal(txs[0].status, 'completed');
+
+    const updatedFile = store.getUploadedFileByCode('dl20p');
+    assert.equal(updatedFile?.downloadCount, 1);
+    assert.equal(updatedFile?.eligibleDownloads, 1);
+    assert.equal(updatedFile?.blockedDownloads, 0);
+    assert.equal(updatedFile?.earningsPaise, 20);
+
+    // Rapid repeat from same IP + shortCode within cooldown does not double-credit
+    const repeat = store.recordFileDownloadCredit({
+      shortCode: 'dl20p',
+      fileId: 'fil_reward_1',
+      ownerId: creatorId,
+      status: 'valid',
+      reason: 'Verified download unlocked',
+      device: 'Desktop',
+      browser: 'Chrome',
+      country: 'IN',
+      ip: '203.0.113.10',
+    });
+    assert.equal(repeat.recordedStatus, 'duplicate');
+    assert.equal(repeat.earnedPaise, 0);
+    assert.equal(store.getUserWallet(creatorId).availableBalancePaise, 20);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
 
 

@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../lib/authContext';
 import { AppLink, useRouter } from '../../lib/router';
-import { BrandLogo } from '../../components/BrandLogo';
+import { BrandLogo, isBuiltinBrandLockup } from '../../components/BrandLogo';
 import { CaptchaWidget } from '../../components/CaptchaWidget';
 import { GoogleAdSenseSlot } from '../../components/GoogleAdSenseSlot';
 import { AdUnitCard } from '../../components/SiteAdSlot';
@@ -700,10 +700,14 @@ export function RedirectStepRoutePage({ stepNumber }: { stepNumber: number }) {
           <BrandLogo
             logoUrl={settings.logoUrl}
             siteName={settings.siteName || 'LinkEarn'}
-            sizeClass="w-8 h-8"
-            roundedClass="rounded-lg"
+            heightClass="h-8 sm:h-9"
+            forceDark={darkSurface}
           />
-          <span>{settings.siteName || 'LinkEarn'}</span>
+          {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
+            <span className="sr-only">{settings.siteName || 'LinkEarn'}</span>
+          ) : (
+            <span>{settings.siteName || 'LinkEarn'}</span>
+          )}
         </AppLink>
         <div className="flex items-center gap-2.5 text-xs font-mono">
           <span

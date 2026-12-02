@@ -82,7 +82,7 @@ function FileCategoryIcon({ category }: { category?: string }) {
 }
 
 export function DownloadLandingPage({ shortCode }: { shortCode: string }) {
-  const { settings } = useAuth();
+  const { settings, registeredUser, refreshUserSession } = useAuth();
   const { navigate } = useRouter();
 
   const [data, setData] = useState<FinalPageResponse | null>(null);
@@ -167,6 +167,9 @@ export function DownloadLandingPage({ shortCode }: { shortCode: string }) {
         setUnlockedExternalUrl(String(json.destinationUrl));
         window.location.assign(String(json.destinationUrl));
       }
+      if (json.rewardCredited && registeredUser) {
+        void refreshUserSession();
+      }
     } catch {
       setErrorMsg('Network error triggering download.');
     } finally {
@@ -224,16 +227,16 @@ export function DownloadLandingPage({ shortCode }: { shortCode: string }) {
         {/* Unique Vault Completion Banner (Distinct from Steps 1-8) */}
         <section className="bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-3xl overflow-hidden shadow-lg shadow-slate-200/50 dark:shadow-black/40">
           <div className="px-6 sm:px-8 py-5 bg-gradient-to-r from-[#1e1b4b] via-[#312e81] to-[#1d4ed8] text-white flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
               <BrandLogo
                 logoUrl={settings.logoUrl}
                 siteName={settings.siteName || 'LinkEarn'}
-                sizeClass="w-10 h-10"
-                roundedClass="rounded-xl"
+                heightClass="h-8 sm:h-9"
+                forceDark
               />
               <div>
                 <p className="text-xs font-mono text-indigo-200">
-                  {settings.siteName || 'LinkEarn'} Verified Delivery · /go/{shortCode}
+                  Verified Delivery · /go/{shortCode}
                 </p>
                 <h1 className="font-display text-lg sm:text-xl font-bold">
                   {finalConfig.title}

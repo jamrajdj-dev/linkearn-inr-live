@@ -69,7 +69,7 @@ test('runVaultMigrations upgrades legacy v0 state to current schema version idem
   assert.equal(legacyState.websiteSettings.bankWithdrawalEnabled, true);
   assert.equal(
     legacyState.websiteSettings.logoUrl,
-    'https://i.ibb.co/wNXsQkK8/Picsart-26-11-24-21-07-53-933.webp'
+    '/assets/linkearn-logo.png'
   );
   assert.equal(legacyState.websiteSettings.redirectStepsCount, 8);
   assert.equal(legacyState.websiteSettings.redirectStepSeconds, 5);
@@ -105,6 +105,34 @@ test('runVaultMigrations v16 preserves custom admin CPM while upgrading untouche
   assert.equal(customV15.websiteSettings.clickRatePaise, 45);
   assert.equal(customV15.adSettings.globalCpmPaise, 45000);
   assert.equal(customV15.adSettings.countryRatesPaise.IN, 42000);
+});
+
+test('runVaultMigrations v17 upgrades legacy Picsart URL to /assets/linkearn-logo.png and preserves custom admin logoUrl', () => {
+  const legacyLogoState = {
+    schemaVersion: 16,
+    appliedMigrations: [],
+    adminSetupLocked: true,
+    adminAccounts: [],
+    websiteSettings: {
+      logoUrl: 'https://i.ibb.co/wNXsQkK8/Picsart-26-11-24-21-07-53-933.webp',
+    },
+  } as unknown as VaultDatabaseState;
+
+  runVaultMigrations(legacyLogoState);
+  assert.equal(legacyLogoState.websiteSettings.logoUrl, '/assets/linkearn-logo.png');
+
+  const customLogoState = {
+    schemaVersion: 16,
+    appliedMigrations: [],
+    adminSetupLocked: true,
+    adminAccounts: [],
+    websiteSettings: {
+      logoUrl: 'https://cdn.example.com/custom-logo.png',
+    },
+  } as unknown as VaultDatabaseState;
+
+  runVaultMigrations(customLogoState);
+  assert.equal(customLogoState.websiteSettings.logoUrl, 'https://cdn.example.com/custom-logo.png');
 });
 
 test('validateIntegrationPayload validates required public fields, URLs, and secret lengths', () => {

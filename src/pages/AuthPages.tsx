@@ -19,7 +19,7 @@ import { useAuth } from '../lib/authContext';
 import { getCurrencyMeta } from '../lib/core/economics';
 import { apiFetch } from '../lib/sessionMemory';
 import { AppLink, useRouter } from '../lib/router';
-import { BrandLogo } from '../components/BrandLogo';
+import { BrandLogo, isBuiltinBrandLockup } from '../components/BrandLogo';
 import { CaptchaWidget } from '../components/CaptchaWidget';
 import { MotionCard } from '../components/PageMotion';
 import { useToast } from '../components/ToastProvider';
@@ -229,13 +229,16 @@ export function LoginPage() {
             <BrandLogo
               logoUrl={settings.logoUrl}
               siteName={settings.siteName || 'LinkEarn'}
-              sizeClass="w-14 h-14 mx-auto"
-              roundedClass="rounded-2xl"
-              className="le-icon-glow"
+              heightClass="h-10"
+              className="mx-auto"
             />
-            <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight bg-gradient-to-r from-[#7c3aed] via-[#3977ff] to-[#0ea5e9] dark:from-[#e9d5ff] dark:via-[#60a5fa] dark:to-[#22d3ee] bg-clip-text text-transparent">
-              {settings.siteName || 'LinkEarn'}
-            </h1>
+            {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
+              <h1 className="sr-only">{settings.siteName || 'LinkEarn'}</h1>
+            ) : (
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight bg-gradient-to-r from-[#7c3aed] via-[#3977ff] to-[#0ea5e9] dark:from-[#e9d5ff] dark:via-[#60a5fa] dark:to-[#22d3ee] bg-clip-text text-transparent">
+                {settings.siteName || 'LinkEarn'}
+              </h1>
+            )}
             <p className="text-xs text-slate-600 dark:text-[#9c94b3] leading-relaxed">
               Welcome back. Sign in to manage your short links, uploads, and {currencyMeta.code} payouts.
             </p>
@@ -578,13 +581,12 @@ export function RegisterPage() {
         highlight
         className="le-neon-frame relative z-10 w-full max-w-lg bg-white/92 dark:bg-[#161126]/90 backdrop-blur-xl border border-slate-200 dark:border-[#352b54] rounded-2xl p-7 sm:p-8 space-y-5"
       >
-        <div className="text-center space-y-2">
+        <div className="text-center space-y-2.5">
           <BrandLogo
             logoUrl={settings.logoUrl}
             siteName={settings.siteName || 'LinkEarn'}
-            sizeClass="w-12 h-12 mx-auto"
-            roundedClass="rounded-xl"
-            className="le-icon-glow"
+            heightClass="h-9"
+            className="mx-auto"
           />
           <h1 className="font-display text-2xl font-bold bg-gradient-to-r from-[#7c3aed] via-[#3977ff] to-[#0ea5e9] dark:from-[#e9d5ff] dark:via-[#60a5fa] dark:to-[#22d3ee] bg-clip-text text-transparent">
             Create Publisher Account
@@ -891,8 +893,7 @@ export function ForgotPasswordPage() {
         <BrandLogo
           logoUrl={settings.logoUrl}
           siteName={settings.siteName || 'LinkEarn'}
-          sizeClass="w-11 h-11"
-          roundedClass="rounded-xl"
+          heightClass="h-9"
         />
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-[#f5f7ff]">Reset Password</h1>
@@ -987,8 +988,8 @@ export function VerifyEmailPage() {
         <BrandLogo
           logoUrl={settings.logoUrl}
           siteName={settings.siteName || 'LinkEarn'}
-          sizeClass="w-12 h-12 mx-auto"
-          roundedClass="rounded-xl"
+          heightClass="h-9"
+          className="mx-auto"
         />
         <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-[#f5f7ff]">
           {isVerified ? 'Email Verified' : 'Account Ready'}
@@ -1094,8 +1095,7 @@ export function ResetPasswordPage() {
         <BrandLogo
           logoUrl={settings.logoUrl}
           siteName={settings.siteName || 'LinkEarn'}
-          sizeClass="w-11 h-11"
-          roundedClass="rounded-xl"
+          heightClass="h-9"
         />
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-[#f5f7ff]">

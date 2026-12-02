@@ -160,6 +160,26 @@ test('detectProxyTraffic allows standard Cloud Run LB headers and flags explicit
     'x-forwarded-for': '198.51.100.1, 203.0.113.2, 192.0.2.3',
   });
   assert.equal(multiHopRes.isProxy, true);
+
+  // Render + Cloudflare production reverse proxy headers must not falsely block real visitors
+  assert.deepEqual(
+    detectProxyTraffic({
+      'cf-ray': '890123456789abcd-BOM',
+      'cf-connecting-ip': '203.0.113.88',
+      'x-render-origin-server': 'render',
+      via: '1.1 vegur, 1.1 cloudflare',
+      forwarded: 'for=203.0.113.88;proto=https',
+      'x-forwarded-for': '203.0.113.88, 172.70.114.2, 10.20.30.40',
+    }),
+    { isProxy: false }
+  );
+
+  // Explicit VPN/Tor headers remain blocked even behind Cloudflare
+  const cfWithVpn = detectProxyTraffic({
+    'cf-ray': '890123456789abcd-BOM',
+    'x-vpn': '1',
+  });
+  assert.equal(cfWithVpn.isProxy, true);
 });
 
 test('isMaintenanceBlockedForActor blocks regular/anon users and lets admins bypass', () => {

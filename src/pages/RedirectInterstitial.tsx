@@ -455,16 +455,15 @@ export function RedirectInterstitial({ shortCode }: { shortCode: string }) {
     <div ref={cardTopRef} className="max-w-3xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6">
       <MotionCard highlight className="bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl p-5 sm:p-8 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
-          <div className="flex items-start gap-3.5">
+          <div className="flex flex-col gap-3">
             <BrandLogo
               logoUrl={settings.logoUrl}
               siteName={settings.siteName || 'LinkEarn'}
-              sizeClass="w-10 h-10"
-              roundedClass="rounded-xl"
+              heightClass="h-8 sm:h-9"
             />
             <div>
               <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                {settings.siteName || 'LinkEarn'} {totalSteps}-Step Verification Gate · /r/{linkData.shortCode}
+                {totalSteps}-Step Verification Gate · /r/{linkData.shortCode}
               </p>
               <h1 className="mt-1 font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
                 {linkData.title || `Preparing redirect to ${destinationHost}`}
