@@ -272,8 +272,20 @@ export function DownloadLandingPage({ shortCode }: { shortCode: string }) {
                     <span>Status: Ready</span>
                   </div>
 
-                  <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white break-words">
-                    {isCleanFile ? file.fileName : destination?.title || 'Verified External Destination'}
+                  <h2
+                    data-testid="final-download-filename"
+                    className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white break-words"
+                  >
+                    {isCleanFile ? (
+                      <>
+                        <span className="block text-xs font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-0.5">
+                          File Ready to Download:
+                        </span>
+                        <span>{file.fileName}</span>
+                      </>
+                    ) : (
+                      destination?.title || 'Verified External Destination'
+                    )}
                   </h2>
 
                   {isCleanFile ? (
@@ -341,7 +353,7 @@ export function DownloadLandingPage({ shortCode }: { shortCode: string }) {
                 </span>
                 <a
                   href={unlockedDownloadUrl}
-                  download={file?.sanitizedName || 'download'}
+                  download={file?.fileName || file?.sanitizedName || 'download'}
                   className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold"
                 >
                   Save File Now

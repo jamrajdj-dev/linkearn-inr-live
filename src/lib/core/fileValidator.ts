@@ -70,6 +70,36 @@ export function sanitizeFilename(rawName: string): string {
   return cleaned || 'uploaded_file';
 }
 
+export function cleanOriginalFilename(rawName: string, fallback = 'download'): string {
+  const base = String(rawName || '').split(/[/\\]/).pop() || '';
+  const cleaned = base
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[<>:"|?*]/g, '_')
+    .trim()
+    .slice(0, 160);
+  return cleaned || fallback;
+}
+
+export function formatContentDispositionAttachment(
+  originalName: string | undefined,
+  fallbackSanitizedName = 'download'
+): string {
+  const safeOriginal = cleanOriginalFilename(
+    originalName || fallbackSanitizedName,
+    cleanOriginalFilename(fallbackSanitizedName, 'download')
+  );
+  const asciiFallback =
+    safeOriginal
+      .replace(/[^\x20-\x7e]/g, '_')
+      .replace(/["\\;]/g, '_')
+      .trim() || sanitizeFilename(fallbackSanitizedName);
+  const encodedUtf8 = encodeURIComponent(safeOriginal).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
+}
+
 export function getExtension(filename: string): string {
   const idx = filename.lastIndexOf('.');
   if (idx <= 0 || idx === filename.length - 1) return '';

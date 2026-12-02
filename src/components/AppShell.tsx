@@ -4,6 +4,7 @@ import { collection, doc, onSnapshot, query, updateDoc, where } from 'firebase/f
 import {
   BarChart3,
   Bell,
+  CandlestickChart,
   ChevronDown,
   Code2,
   FileCode2,
@@ -213,6 +214,7 @@ export function AppShell({
   const coreItems = [
     { label: t('sidebar_overview'), href: '/dashboard', icon: LayoutDashboard },
     { label: t('sidebar_analytics'), href: '/dashboard/analytics', icon: BarChart3 },
+    { label: t('sidebar_cpm_dashboard'), href: '/dashboard/cpm', icon: CandlestickChart },
     { label: t('sidebar_upload'), href: '/dashboard/upload', icon: FileUp },
   ];
 
@@ -427,7 +429,7 @@ export function AppShell({
       </aside>
 
       {/* Main Content Viewport */}
-      <div className="flex-1 flex flex-col min-w-0 pb-16 lg:pb-0 relative">
+      <div className="flex-1 flex flex-col min-w-0 overflow-x-clip pb-16 lg:pb-0 relative">
         <div
           aria-hidden="true"
           className="le-ambient-aurora pointer-events-none absolute top-0 inset-x-0 h-72 bg-[radial-gradient(ellipse_at_top_right,rgba(124,58,237,0.08),transparent_60%),radial-gradient(ellipse_at_top_left,rgba(57,119,255,0.06),transparent_55%)] dark:bg-[radial-gradient(ellipse_at_top_right,rgba(138,43,226,0.16),transparent_60%),radial-gradient(ellipse_at_top_left,rgba(57,119,255,0.12),transparent_55%)]"
@@ -624,8 +626,8 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="relative flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
-          <PageTransition routeKey={pathname + search} className="space-y-6">
+        <main className="relative flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          <PageTransition routeKey={pathname + search} className="space-y-6 min-w-0 w-full">
             {settings.maintenanceMode && (
               <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-700/60 text-sm text-amber-900 dark:text-amber-200">
                 Scheduled maintenance is active: creating or editing links, uploading files, and submitting withdrawals are temporarily paused while existing short links remain operational.

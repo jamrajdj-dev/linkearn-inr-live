@@ -47,6 +47,7 @@ import {
 import {
   computeEffectiveClickPaise,
   isIpDailyCapExceeded,
+  isIpShortCodeCooldownActive,
 } from '../lib/core/trafficRules.ts';
 import {
   DEFAULT_FINAL_DOWNLOAD_CONFIG,
@@ -624,7 +625,7 @@ function createInitialState(): VaultDatabaseState {
       dailyWithdrawalLimitPaise: 500000,
       upiWithdrawalEnabled: true,
       bankWithdrawalEnabled: true,
-      clickRatePaise: 30,
+      clickRatePaise: 20,
       platformCommissionPct: 30,
       referralCommissionPct: 10,
       referralEnabled: true,
@@ -660,13 +661,13 @@ function createInitialState(): VaultDatabaseState {
       bankWithdrawalEnabled: true,
     },
     adSettings: {
-      globalCpmPaise: 30000,
+      globalCpmPaise: 20000,
       countryRatesPaise: {
-        IN: 25000,
+        IN: 20000,
         US: 75000,
         GB: 60000,
         BD: 20000,
-        GLOBAL: 30000,
+        GLOBAL: 20000,
       },
       adFrequencyPerVisit: 2,
       showDesktopAds: true,
@@ -2156,7 +2157,28 @@ export class VaultStore {
       sanitized.dailyWithdrawalLimitPaise =
         Number.isFinite(dailyW) && dailyW >= minBound ? dailyW : Math.max(500000, minBound);
     }
+    const prevClickRate = this.state.websiteSettings.clickRatePaise;
+    const prevGlobalCpm = this.state.adSettings.globalCpmPaise;
+    if (sanitized.clickRatePaise !== undefined) {
+      const rate = Math.round(Number(sanitized.clickRatePaise));
+      sanitized.clickRatePaise =
+        Number.isFinite(rate) && rate >= 1 && rate <= 1_000_000 ? rate : prevClickRate;
+    }
     this.state.websiteSettings = { ...this.state.websiteSettings, ...sanitized };
+    if (
+      sanitized.clickRatePaise !== undefined &&
+      sanitized.clickRatePaise !== prevClickRate
+    ) {
+      const syncedCpm = Math.max(100, sanitized.clickRatePaise * 1000);
+      this.state.adSettings.globalCpmPaise = syncedCpm;
+      this.state.adSettings.countryRatesPaise = {
+        ...this.state.adSettings.countryRatesPaise,
+        GLOBAL: syncedCpm,
+        ...(this.state.adSettings.countryRatesPaise.IN === prevGlobalCpm
+          ? { IN: syncedCpm }
+          : {}),
+      };
+    }
     this.state.paymentSettings.minWithdrawalPaise = this.state.websiteSettings.minWithdrawalPaise;
     this.state.paymentSettings.maxDailyWithdrawalPaise =
       this.state.websiteSettings.dailyWithdrawalLimitPaise;
@@ -2197,18 +2219,27 @@ export class VaultStore {
   } {
     const nextCurrency: SiteCurrency = 'INR';
 
-    const nextClickRate =
+    const prevClickRate = this.state.websiteSettings.clickRatePaise;
+    const prevGlobalCpm = this.state.adSettings.globalCpmPaise;
+
+    let nextClickRate =
       params.clickRatePaise !== undefined
         ? Math.round(Number(params.clickRatePaise))
-        : this.state.websiteSettings.clickRatePaise;
-    if (!Number.isFinite(nextClickRate) || nextClickRate < 1 || nextClickRate > 1_000_000) {
-      return { ok: false, error: 'Per-click reward must be greater than zero.' };
-    }
-
-    const nextGlobalCpm =
+        : prevClickRate;
+    let nextGlobalCpm =
       params.globalCpmPaise !== undefined
         ? Math.round(Number(params.globalCpmPaise))
         : this.state.adSettings.globalCpmPaise;
+
+    if (params.clickRatePaise !== undefined && params.globalCpmPaise === undefined) {
+      nextGlobalCpm = Math.max(100, nextClickRate * 1000);
+    } else if (params.globalCpmPaise !== undefined && params.clickRatePaise === undefined) {
+      nextClickRate = Math.max(1, Math.round(nextGlobalCpm / 1000));
+    }
+
+    if (!Number.isFinite(nextClickRate) || nextClickRate < 1 || nextClickRate > 1_000_000) {
+      return { ok: false, error: 'Per-click reward must be greater than zero.' };
+    }
     if (!Number.isFinite(nextGlobalCpm) || nextGlobalCpm < 1 || nextGlobalCpm > 100_000_000) {
       return { ok: false, error: 'Global CPM rate must be a positive number.' };
     }
@@ -2262,6 +2293,8 @@ export class VaultStore {
           nextCountryRates[cleanCode] = num;
         }
       }
+    } else if (nextCountryRates.IN === prevGlobalCpm) {
+      nextCountryRates.IN = nextGlobalCpm;
     }
     nextCountryRates.GLOBAL = nextGlobalCpm;
 
@@ -2633,13 +2666,30 @@ export class VaultStore {
     actorId: string,
     actorEmail: string
   ): AdPlatformSettings {
+    const prevGlobalCpm = this.state.adSettings.globalCpmPaise;
+    const nextGlobalCpm =
+      typeof partial.globalCpmPaise === 'number' && Number.isFinite(partial.globalCpmPaise) && partial.globalCpmPaise >= 100
+        ? Math.round(partial.globalCpmPaise)
+        : prevGlobalCpm;
+    const mergedRates: Record<string, number> = {
+      ...this.state.adSettings.countryRatesPaise,
+      ...(partial.countryRatesPaise || {}),
+    };
+    if (nextGlobalCpm !== prevGlobalCpm) {
+      if (partial.countryRatesPaise?.GLOBAL === undefined) {
+        mergedRates.GLOBAL = nextGlobalCpm;
+      }
+      if (partial.countryRatesPaise?.IN === undefined && this.state.adSettings.countryRatesPaise.IN === prevGlobalCpm) {
+        mergedRates.IN = nextGlobalCpm;
+      }
+      this.state.websiteSettings.clickRatePaise = Math.max(1, Math.round(nextGlobalCpm / 1000));
+    }
+
     this.state.adSettings = {
       ...this.state.adSettings,
       ...partial,
-      countryRatesPaise: {
-        ...this.state.adSettings.countryRatesPaise,
-        ...(partial.countryRatesPaise || {}),
-      },
+      globalCpmPaise: nextGlobalCpm,
+      countryRatesPaise: mergedRates,
     };
     this.appendAuditLog({
       actorId,
@@ -4517,6 +4567,27 @@ export class VaultStore {
     });
   }
 
+  isWithinClickCooldown(ip: string, shortCode: string, nowMs = Date.now()): boolean {
+    const ipHash = this.hashIp(ip);
+    const cooldownMinutes = this.state.adSettings?.replayWindowMinutes ?? 15;
+    return (
+      isIpShortCodeCooldownActive({
+        events: this.state.linkClicks,
+        ipHash,
+        shortCode,
+        cooldownMinutes,
+        nowMs,
+      }) ||
+      isIpShortCodeCooldownActive({
+        events: this.state.downloadEvents,
+        ipHash,
+        shortCode,
+        cooldownMinutes,
+        nowMs,
+      })
+    );
+  }
+
   recordShortLinkClick(params: {
     shortCode: string;
     status: 'valid' | 'invalid' | 'duplicate' | 'bot_blocked';
@@ -4524,11 +4595,14 @@ export class VaultStore {
     browser: string;
     country: string;
     ip: string;
+    enforceCooldown?: boolean;
+    transactionType?: 'link_earning' | 'file_earning';
   }): { earnedPaise: number; recordedStatus: 'valid' | 'invalid' | 'duplicate' | 'bot_blocked' } {
     const link = this.state.apiShortLinks.find((l) => l.shortCode === params.shortCode);
     if (!link) return { earnedPaise: 0, recordedStatus: 'invalid' };
 
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     const todayUtcPrefix = nowIso.slice(0, 10);
     const ipHash = this.hashIp(params.ip);
 
@@ -4541,6 +4615,13 @@ export class VaultStore {
         todayUtcPrefix,
         maxDailyClicksPerIp: this.state.adSettings?.maxDailyClicksPerIp,
       })
+    ) {
+      effectiveStatus = 'duplicate';
+    }
+    if (
+      effectiveStatus === 'valid' &&
+      params.enforceCooldown &&
+      this.isWithinClickCooldown(params.ip, link.shortCode, nowMs)
     ) {
       effectiveStatus = 'duplicate';
     }
@@ -4561,6 +4642,16 @@ export class VaultStore {
       link.invalidClicks = (link.invalidClicks || 0) + 1;
     }
 
+    const file = this.state.uploadedFiles.find((f) => f.shortCode === link.shortCode);
+    if (isValid && file && earnedPaise > 0) {
+      file.earningsPaise = (file.earningsPaise || 0) + earnedPaise;
+      file.updatedAt = nowIso;
+    }
+
+    const txType: 'link_earning' | 'file_earning' =
+      params.transactionType ?? (link.targetType === 'file' || file ? 'file_earning' : 'link_earning');
+    const cleanCountry = (params.country || 'IN').slice(0, 2).toUpperCase();
+
     this.state.linkClicks.unshift({
       clickId: `clk_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
       shortCode: link.shortCode,
@@ -4568,7 +4659,7 @@ export class VaultStore {
       status: effectiveStatus,
       device: params.device || 'Desktop',
       browser: params.browser || 'Chrome',
-      country: (params.country || 'IN').slice(0, 2).toUpperCase(),
+      country: cleanCountry,
       earnedPaise,
       ipHash,
       createdAt: nowIso,
@@ -4583,9 +4674,12 @@ export class VaultStore {
         this.creditUserWallet({
           userId: owner.id,
           amountPaise: earnedPaise,
-          type: 'link_earning',
+          type: txType,
           reference: link.shortCode,
-          note: `Verified click earning (${(params.country || 'IN').toUpperCase()}) on /r/${link.shortCode}`,
+          note:
+            txType === 'file_earning'
+              ? `Verified file download earning (${cleanCountry}) on /go/${link.shortCode}`
+              : `Verified click earning (${cleanCountry}) on /go/${link.shortCode}`,
         });
         if (owner.referredByUid && this.state.websiteSettings.referralEnabled) {
           const refPct = this.state.websiteSettings.referralCommissionPct ?? 10;

@@ -26,6 +26,7 @@ import { formatBytes } from '../lib/core/fileValidator';
 import { shareShortLink } from '../lib/core/shareUtils';
 import { AppLink } from '../lib/router';
 import { MotionCard } from '../components/PageMotion';
+import { LiveCpmBanner } from '../components/LiveCpmBanner';
 import { useToast } from '../components/ToastProvider';
 import type { UploadedFileRecord } from '../types/linkearn';
 
@@ -231,6 +232,7 @@ export function MyUploadsPage() {
 
   return (
     <div className="space-y-6">
+      <LiveCpmBanner />
       <MotionCard delay={0.03} className="bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div className="space-y-1">
           <h2 className="font-display text-xl font-bold text-slate-900 dark:text-[#f5f7ff]">

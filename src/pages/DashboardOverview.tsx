@@ -37,6 +37,7 @@ import { formatINR, getCurrencyMeta } from '../lib/core/economics';
 import { formatBytes } from '../lib/core/fileValidator';
 import { shareShortLink } from '../lib/core/shareUtils';
 import { AppLink } from '../lib/router';
+import { LiveCpmBanner } from '../components/LiveCpmBanner';
 import { AnimatedTabPanel, MotionCard, StaggerGrid, StaggerItem } from '../components/PageMotion';
 import { useToast } from '../components/ToastProvider';
 import type {
@@ -66,6 +67,7 @@ export function DashboardOverview({ analyticsMode = false }: { analyticsMode?: b
     registeredUser,
     wallet: ctxWallet,
     settings,
+    activeCpmPaise,
     getIdToken,
     resendVerification,
   } = useAuth();
@@ -80,7 +82,7 @@ export function DashboardOverview({ analyticsMode = false }: { analyticsMode?: b
   const [analyticsWindow, setAnalyticsWindow] = useState<AnalyticsWindow>('today');
   const [trendMetric, setTrendMetric] = useState<TrendMetric>('combined');
   const [loading, setLoading] = useState(true);
-  const [globalCpmPaise, setGlobalCpmPaise] = useState(30000);
+  const [globalCpmPaise, setGlobalCpmPaise] = useState(activeCpmPaise || 20000);
 
   const [quickUrl, setQuickUrl] = useState('');
   const [quickCreating, setQuickCreating] = useState(false);
@@ -95,6 +97,12 @@ export function DashboardOverview({ analyticsMode = false }: { analyticsMode?: b
   useEffect(() => {
     setWallet(ctxWallet);
   }, [ctxWallet]);
+
+  useEffect(() => {
+    if (activeCpmPaise > 0) {
+      setGlobalCpmPaise(activeCpmPaise);
+    }
+  }, [activeCpmPaise]);
 
   const refreshDashboardStats = useCallback(async () => {
     try {
@@ -630,6 +638,8 @@ export function DashboardOverview({ analyticsMode = false }: { analyticsMode?: b
           </div>
         </div>
       )}
+
+      <LiveCpmBanner />
 
       {/* Core 4-Card Wallet & Revenue Grid */}
       <StaggerGrid stagger={0.05} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

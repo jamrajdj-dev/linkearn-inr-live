@@ -31,6 +31,7 @@ import { RedirectEntryPage } from './pages/redirect/RedirectEntryPage';
 import { RedirectStepRoutePage } from './pages/redirect/RedirectStepPages';
 import { DownloadLandingPage } from './pages/DownloadLandingPage';
 import { DashboardOverview } from './pages/DashboardOverview';
+import { CpmTradingDashboardPage } from './pages/CpmTradingDashboardPage';
 import { LinksManager } from './pages/LinksManager';
 import { UploadCreateLinkPage } from './pages/UploadCreateLinkPage';
 import { MyUploadsPage } from './pages/MyUploadsPage';
@@ -276,6 +277,13 @@ function AppRoutes() {
     return (
       <ProtectedWorkspace title="Advanced Analytics">
         <DashboardOverview analyticsMode />
+      </ProtectedWorkspace>
+    );
+  }
+  if (workspacePath === '/dashboard/cpm') {
+    return (
+      <ProtectedWorkspace title="CPM Trading Dashboard">
+        <CpmTradingDashboardPage />
       </ProtectedWorkspace>
     );
   }

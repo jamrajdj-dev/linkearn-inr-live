@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  cleanOriginalFilename,
   formatBytes,
+  formatContentDispositionAttachment,
   sanitizeFilename,
   validateUploadedFile,
 } from './fileValidator';
@@ -98,4 +100,24 @@ test('sanitizeFilename strips traversal and control chars and formatBytes format
   assert.equal(sanitizeFilename('  report\u0000 2026?.pdf '), '_report_2026_.pdf_');
   assert.equal(formatBytes(0), '0 B');
   assert.equal(formatBytes(1536), '1.5 KB');
+});
+
+test('cleanOriginalFilename and formatContentDispositionAttachment preserve original name safely without header injection', () => {
+  assert.equal(
+    cleanOriginalFilename('../folder/Quarterly Revenue Guide 2026.pdf', 'fallback.pdf'),
+    'Quarterly Revenue Guide 2026.pdf'
+  );
+  assert.equal(
+    cleanOriginalFilename('evil\r\nSet-Cookie: a=1\u0000.pdf', 'fallback.pdf'),
+    'evilSet-Cookie_ a=1.pdf'
+  );
+
+  const header = formatContentDispositionAttachment(
+    'Quarterly Revenue Guide (2026).pdf',
+    'Quarterly_Revenue_Guide_2026_.pdf'
+  );
+  assert.equal(
+    header,
+    "attachment; filename=\"Quarterly Revenue Guide (2026).pdf\"; filename*=UTF-8''Quarterly%20Revenue%20Guide%20%282026%29.pdf"
+  );
 });

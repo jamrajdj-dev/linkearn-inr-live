@@ -11,7 +11,7 @@ export interface EffectiveClickRateInput {
  * (paise per 1,000 verified visits) with fallback to global CPM or website clickRatePaise.
  */
 export function computeEffectiveClickPaise(input: EffectiveClickRateInput): number {
-  const fallback = Math.max(0, Math.round(input.websiteClickRatePaise ?? 30));
+  const fallback = Math.max(0, Math.round(input.websiteClickRatePaise ?? 20));
   const country = String(input.country || 'IN').trim().toUpperCase();
   const rates = input.adSettings?.countryRatesPaise;
 
@@ -56,6 +56,29 @@ export function isIpDailyCapExceeded(params: {
 }): boolean {
   const cap = Math.max(1, Math.round(params.maxDailyClicksPerIp ?? 5));
   return countTodayValidIpClicks(params.clicks, params.ipHash, params.todayUtcPrefix) >= cap;
+}
+
+export function isIpShortCodeCooldownActive(params: {
+  events: ReadonlyArray<{ ipHash: string; shortCode: string; status: string; createdAt: string }>;
+  ipHash: string;
+  shortCode: string;
+  cooldownMinutes?: number;
+  nowMs?: number;
+}): boolean {
+  const cooldownMin = Math.max(0, Number(params.cooldownMinutes ?? 15));
+  if (cooldownMin <= 0) return false;
+  const nowMs = params.nowMs ?? Date.now();
+  const cutoffMs = nowMs - cooldownMin * 60_000;
+
+  for (const evt of params.events) {
+    if (evt.ipHash !== params.ipHash || evt.shortCode !== params.shortCode) continue;
+    if (evt.status !== 'valid') continue;
+    const ts = Date.parse(evt.createdAt);
+    if (Number.isFinite(ts) && ts > cutoffMs) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

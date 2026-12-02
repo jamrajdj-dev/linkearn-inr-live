@@ -36,6 +36,7 @@ const EN_DICTIONARY: Record<string, string> = {
   sidebar_uploads: 'My Uploads',
   sidebar_upload: 'Upload & Create Short Link',
   sidebar_analytics: 'Analytics',
+  sidebar_cpm_dashboard: 'CPM Dashboard',
   sidebar_earnings: 'Earnings & Ledger',
   sidebar_withdrawals: 'Withdraw',
   sidebar_referrals: 'Referral Network',

@@ -55,7 +55,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   dailyWithdrawalLimitPaise: 500000,
   upiWithdrawalEnabled: true,
   bankWithdrawalEnabled: true,
-  clickRatePaise: 30,
+  clickRatePaise: 20,
   platformCommissionPct: 30,
   referralCommissionPct: 10,
   referralEnabled: true,
@@ -82,6 +82,22 @@ interface RegisterCredentialsParams {
   captchaToken?: string;
 }
 
+export interface PublicAdRateSettings {
+  globalCpmPaise: number;
+  countryRatesPaise: Record<string, number>;
+}
+
+const DEFAULT_AD_RATE_SETTINGS: PublicAdRateSettings = {
+  globalCpmPaise: 20000,
+  countryRatesPaise: {
+    IN: 20000,
+    US: 75000,
+    GB: 60000,
+    BD: 20000,
+    GLOBAL: 20000,
+  },
+};
+
 interface AuthContextValue {
   firebaseUser: FirebaseUser | null;
   registeredUser: RegisteredUserView | null;
@@ -89,6 +105,9 @@ interface AuthContextValue {
   appUser: LinkEarnUser | null;
   profile: UserProfile | null;
   settings: AdminSettings;
+  adSettings: PublicAdRateSettings;
+  activeCpmPaise: number;
+  perCompletionPaise: number;
   activeCaptcha: PublicCaptchaConfig | null;
   googleAuth: PublicGoogleAuthConfig;
   loading: boolean;
@@ -162,6 +181,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [wallet, setWallet] = useState<UserWalletSummary | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [settings, setSettings] = useState<AdminSettings>(DEFAULT_ADMIN_SETTINGS);
+  const [adSettings, setAdSettings] = useState<PublicAdRateSettings>(DEFAULT_AD_RATE_SETTINGS);
   const [activeCaptcha, setActiveCaptcha] = useState<PublicCaptchaConfig | null>(null);
   const [googleAuth, setGoogleAuth] = useState<PublicGoogleAuthConfig>({
     mode: 'firebase_fallback',
@@ -216,6 +236,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (data?.website) {
         setActiveSiteCurrency(data.website.currency);
         setSettings((prev) => ({ ...prev, ...data.website }));
+      }
+      if (data?.ads && typeof data.ads.globalCpmPaise === 'number') {
+        setAdSettings({
+          globalCpmPaise: data.ads.globalCpmPaise,
+          countryRatesPaise: {
+            ...(data.ads.countryRatesPaise || {}),
+          },
+        });
       }
       setActiveCaptcha(data?.activeCaptcha ?? null);
       if (data?.googleAuth) {
@@ -821,6 +849,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const appUser = deriveAppUser(registeredUser, wallet);
   const loading = !sessionBootstrapped || !firebaseChecked;
+  const activeCpmPaise =
+    adSettings.globalCpmPaise > 0
+      ? adSettings.globalCpmPaise
+      : Math.max(100, (settings.clickRatePaise || 20) * 1000);
+  const perCompletionPaise = Math.max(1, Math.round(activeCpmPaise / 1000));
 
   return (
     <AuthContext.Provider
@@ -831,6 +864,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         appUser,
         profile,
         settings,
+        adSettings,
+        activeCpmPaise,
+        perCompletionPaise,
         activeCaptcha,
         googleAuth,
         loading,

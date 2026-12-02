@@ -5,6 +5,7 @@ import {
   countTodayValidIpClicks,
   detectProxyTraffic,
   isIpDailyCapExceeded,
+  isIpShortCodeCooldownActive,
   isMaintenanceBlockedForActor,
 } from './trafficRules';
 import { extractCaptchaToken, verifyCaptchaToken } from './captchaVerifier';
@@ -20,28 +21,28 @@ test('computeEffectiveClickPaise resolves country CPM, GLOBAL fallback, and webs
   };
 
   assert.equal(
-    computeEffectiveClickPaise({ country: 'us', websiteClickRatePaise: 30, adSettings }),
+    computeEffectiveClickPaise({ country: 'us', websiteClickRatePaise: 20, adSettings }),
     75
   );
   assert.equal(
-    computeEffectiveClickPaise({ country: 'IN', websiteClickRatePaise: 30, adSettings }),
+    computeEffectiveClickPaise({ country: 'IN', websiteClickRatePaise: 20, adSettings }),
     25
   );
   // Unknown country falls back to countryRatesPaise.GLOBAL
   assert.equal(
-    computeEffectiveClickPaise({ country: 'FR', websiteClickRatePaise: 30, adSettings }),
+    computeEffectiveClickPaise({ country: 'FR', websiteClickRatePaise: 20, adSettings }),
     20
   );
   // No countryRatesPaise falls back to globalCpmPaise
   assert.equal(
     computeEffectiveClickPaise({
       country: 'FR',
-      websiteClickRatePaise: 30,
+      websiteClickRatePaise: 20,
       adSettings: { globalCpmPaise: 45000, countryRatesPaise: {} },
     }),
     45
   );
-  // No positive CPM falls back to website clickRatePaise
+  // No positive CPM falls back to website clickRatePaise or 20p default
   assert.equal(
     computeEffectiveClickPaise({
       country: 'FR',
@@ -49,6 +50,70 @@ test('computeEffectiveClickPaise resolves country CPM, GLOBAL fallback, and webs
       adSettings: { globalCpmPaise: 0, countryRatesPaise: {} },
     }),
     38
+  );
+  assert.equal(
+    computeEffectiveClickPaise({
+      country: 'IN',
+      adSettings: { globalCpmPaise: 0, countryRatesPaise: {} },
+    }),
+    20
+  );
+});
+
+test('isIpShortCodeCooldownActive blocks rapid duplicate rewards within cooldown and expires cleanly', () => {
+  const now = Date.parse('2026-12-01T10:30:00Z');
+  const events = [
+    { ipHash: 'h1', shortCode: 'abc123', status: 'valid', createdAt: '2026-12-01T10:20:00Z' },
+    { ipHash: 'h1', shortCode: 'other1', status: 'valid', createdAt: '2026-12-01T10:29:00Z' },
+    { ipHash: 'h2', shortCode: 'abc123', status: 'duplicate', createdAt: '2026-12-01T10:29:30Z' },
+  ];
+
+  // 10 minutes elapsed < 15 min cooldown -> active
+  assert.equal(
+    isIpShortCodeCooldownActive({
+      events,
+      ipHash: 'h1',
+      shortCode: 'abc123',
+      cooldownMinutes: 15,
+      nowMs: now,
+    }),
+    true
+  );
+
+  // Different shortCode -> not blocked
+  assert.equal(
+    isIpShortCodeCooldownActive({
+      events,
+      ipHash: 'h1',
+      shortCode: 'fresh9',
+      cooldownMinutes: 15,
+      nowMs: now,
+    }),
+    false
+  );
+
+  // Non-valid status event does not lock out cooldown
+  assert.equal(
+    isIpShortCodeCooldownActive({
+      events,
+      ipHash: 'h2',
+      shortCode: 'abc123',
+      cooldownMinutes: 15,
+      nowMs: now,
+    }),
+    false
+  );
+
+  // After 16 minutes -> cooldown expires
+  assert.equal(
+    isIpShortCodeCooldownActive({
+      events,
+      ipHash: 'h1',
+      shortCode: 'abc123',
+      cooldownMinutes: 15,
+      nowMs: Date.parse('2026-12-01T10:36:00Z'),
+    }),
+    false
   );
 });
 

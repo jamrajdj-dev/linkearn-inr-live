@@ -349,3 +349,80 @@ test('RedirectEngine multi-route 8-step flow skips disabled steps, blocks jumps,
   assert.equal(finalGate.ok, true);
 });
 
+test('RedirectEngine marks cooldownExceeded and enforces custom cooldownMinutes on issueSession and startFlow', () => {
+  const engine = new RedirectEngine();
+  const baseSteps = Array.from({ length: 8 }, (_, idx) => ({
+    stepNumber: idx + 1,
+    enabled: true,
+    title: `Step ${idx + 1}`,
+    description: `Desc ${idx + 1}`,
+    countdownSeconds: 5,
+    continueButtonText: 'Continue',
+    backgroundPreset: 'aurora_violet',
+    accentColor: '#7c3aed',
+    layoutVariant: 'aurora_split' as const,
+    progressStyle: 'bar' as const,
+  }));
+
+  const t0 = 1_700_200_000_000;
+  const externalCooldownSession = engine.issueSession({
+    shortCode: 'cool1',
+    ownerId: 'pub-1',
+    destinationUrl: 'https://example.org',
+    ip: '198.51.100.88',
+    userAgent: 'Mozilla/5.0 Chrome/126.0',
+    cooldownExceeded: true,
+    cooldownMinutes: 20,
+    nowMs: t0,
+  });
+  assert.equal(externalCooldownSession.isEligible, false);
+  assert.equal(externalCooldownSession.fraudStatus, 'duplicate');
+
+  const firstFlow = engine.startFlow({
+    shortCode: 'cool2',
+    targetType: 'file',
+    ownerId: 'pub-1',
+    destinationUrl: '/download/cool2',
+    title: 'Cooldown Test File.pdf',
+    stepConfigs: baseSteps,
+    ip: '198.51.100.89',
+    userAgent: 'Mozilla/5.0 Chrome/126.0',
+    cooldownMinutes: 10,
+    nowMs: t0,
+  });
+  assert.equal(firstFlow.session.isEligible, true);
+
+  // Within 10 minutes from same IP -> flagged duplicate
+  const repeatFlow = engine.startFlow({
+    shortCode: 'cool2',
+    targetType: 'file',
+    ownerId: 'pub-1',
+    destinationUrl: '/download/cool2',
+    title: 'Cooldown Test File.pdf',
+    stepConfigs: baseSteps,
+    ip: '198.51.100.89',
+    userAgent: 'Mozilla/5.0 Chrome/126.0',
+    cooldownMinutes: 10,
+    nowMs: t0 + 9 * 60_000,
+  });
+  assert.equal(repeatFlow.session.isEligible, false);
+  assert.equal(repeatFlow.session.fraudStatus, 'duplicate');
+
+  // Persisted external cooldown also marks startFlow ineligible
+  const persistedFlow = engine.startFlow({
+    shortCode: 'cool3',
+    targetType: 'url',
+    ownerId: 'pub-1',
+    destinationUrl: 'https://example.org/3',
+    title: 'Cooldown URL',
+    stepConfigs: baseSteps,
+    ip: '198.51.100.90',
+    userAgent: 'Mozilla/5.0 Chrome/126.0',
+    cooldownExceeded: true,
+    nowMs: t0,
+  });
+  assert.equal(persistedFlow.session.isEligible, false);
+  assert.equal(persistedFlow.session.fraudStatus, 'duplicate');
+});
+
+

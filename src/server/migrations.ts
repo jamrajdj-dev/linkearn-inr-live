@@ -11,7 +11,7 @@ export interface VaultMigrationRecord {
   appliedAt: string;
 }
 
-export const CURRENT_VAULT_SCHEMA_VERSION = 15;
+export const CURRENT_VAULT_SCHEMA_VERSION = 16;
 
 interface MigrationStep {
   version: number;
@@ -461,6 +461,49 @@ const MIGRATIONS: MigrationStep[] = [
       if (Array.isArray(state.userWallets)) {
         for (const w of state.userWallets) {
           w.currency = 'INR';
+        }
+      }
+    },
+  },
+  {
+    version: 16,
+    id: '016_default_200_inr_cpm_rate',
+    description:
+      'Set default platform CPM payout rate to ₹200.00 per 1,000 valid clicks/downloads (20000 paise) and ₹0.20 per valid completion (20 paise) when untouched legacy defaults are present.',
+    apply: (state) => {
+      if (state.websiteSettings) {
+        if (
+          typeof state.websiteSettings.clickRatePaise !== 'number' ||
+          state.websiteSettings.clickRatePaise <= 0 ||
+          state.websiteSettings.clickRatePaise === 30
+        ) {
+          state.websiteSettings.clickRatePaise = 20;
+        }
+      }
+      if (state.adSettings) {
+        if (
+          typeof state.adSettings.globalCpmPaise !== 'number' ||
+          state.adSettings.globalCpmPaise <= 0 ||
+          state.adSettings.globalCpmPaise === 30000
+        ) {
+          state.adSettings.globalCpmPaise = 20000;
+        }
+        if (!state.adSettings.countryRatesPaise) {
+          state.adSettings.countryRatesPaise = {};
+        }
+        if (
+          typeof state.adSettings.countryRatesPaise.IN !== 'number' ||
+          state.adSettings.countryRatesPaise.IN <= 0 ||
+          state.adSettings.countryRatesPaise.IN === 25000
+        ) {
+          state.adSettings.countryRatesPaise.IN = 20000;
+        }
+        if (
+          typeof state.adSettings.countryRatesPaise.GLOBAL !== 'number' ||
+          state.adSettings.countryRatesPaise.GLOBAL <= 0 ||
+          state.adSettings.countryRatesPaise.GLOBAL === 30000
+        ) {
+          state.adSettings.countryRatesPaise.GLOBAL = state.adSettings.globalCpmPaise || 20000;
         }
       }
     },

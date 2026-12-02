@@ -652,11 +652,11 @@ export function AdminWithdrawalsPaymentsSection({
         <div className="le-glow-card bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-xl p-5 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
           <div>
             <p className="text-slate-500">Global CPM Rate</p>
-            <p className="font-mono font-bold text-sm">{formatINR(revenueData?.globalCpmPaise ?? 30000)} / 1K</p>
+            <p className="font-mono font-bold text-sm">{formatINR(revenueData?.globalCpmPaise ?? 20000)} / 1K</p>
           </div>
           <div>
             <p className="text-slate-500">Per-Click Credited Rate</p>
-            <p className="font-mono font-bold text-sm">{formatINR(revenueData?.clickRatePaise ?? 30)}</p>
+            <p className="font-mono font-bold text-sm">{formatINR(revenueData?.clickRatePaise ?? 20)}</p>
           </div>
           <div>
             <p className="text-slate-500">Platform Commission</p>

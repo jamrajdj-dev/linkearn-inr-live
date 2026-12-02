@@ -42,13 +42,13 @@ export function AdminEarningsRatesSection({
   const { refreshPublicSettings } = useAuth();
 
   const [clickRateMajor, setClickRateMajor] = useState(() =>
-    minorToMajorInput(websiteSettings.clickRatePaise ?? 30)
+    minorToMajorInput(websiteSettings.clickRatePaise ?? 20)
   );
   const [globalCpmMajor, setGlobalCpmMajor] = useState(() =>
-    minorToMajorInput(adSettings.globalCpmPaise ?? 30000)
+    minorToMajorInput(adSettings.globalCpmPaise ?? 20000)
   );
   const [countryInMajor, setCountryInMajor] = useState(() =>
-    minorToMajorInput(adSettings.countryRatesPaise?.IN ?? 25000)
+    minorToMajorInput(adSettings.countryRatesPaise?.IN ?? 20000)
   );
   const [countryUsMajor, setCountryUsMajor] = useState(() =>
     minorToMajorInput(adSettings.countryRatesPaise?.US ?? 75000)
@@ -82,9 +82,9 @@ export function AdminEarningsRatesSection({
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    setClickRateMajor(minorToMajorInput(websiteSettings.clickRatePaise ?? 30));
-    setGlobalCpmMajor(minorToMajorInput(adSettings.globalCpmPaise ?? 30000));
-    setCountryInMajor(minorToMajorInput(adSettings.countryRatesPaise?.IN ?? 25000));
+    setClickRateMajor(minorToMajorInput(websiteSettings.clickRatePaise ?? 20));
+    setGlobalCpmMajor(minorToMajorInput(adSettings.globalCpmPaise ?? 20000));
+    setCountryInMajor(minorToMajorInput(adSettings.countryRatesPaise?.IN ?? 20000));
     setCountryUsMajor(minorToMajorInput(adSettings.countryRatesPaise?.US ?? 75000));
     setCountryGbMajor(minorToMajorInput(adSettings.countryRatesPaise?.GB ?? 60000));
     setCountryBdMajor(minorToMajorInput(adSettings.countryRatesPaise?.BD ?? 20000));
@@ -104,6 +104,30 @@ export function AdminEarningsRatesSection({
 
   const meta = getCurrencyMeta('INR');
 
+  const handleClickRateChange = (val: string) => {
+    setClickRateMajor(val);
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) {
+      const nextCpmStr = (num * 1000).toFixed(2);
+      if (countryInMajor === globalCpmMajor) {
+        setCountryInMajor(nextCpmStr);
+      }
+      setGlobalCpmMajor(nextCpmStr);
+    }
+  };
+
+  const handleGlobalCpmChange = (val: string) => {
+    setGlobalCpmMajor(val);
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) {
+      const nextClickStr = (num / 1000).toFixed(2);
+      setClickRateMajor(nextClickStr);
+      if (countryInMajor === globalCpmMajor) {
+        setCountryInMajor(val);
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canWrite) {
@@ -111,8 +135,8 @@ export function AdminEarningsRatesSection({
       return;
     }
 
-    const clickRatePaise = Math.max(1, majorInputToMinor(clickRateMajor, 30));
-    const globalCpmPaise = Math.max(100, majorInputToMinor(globalCpmMajor, 30000));
+    const clickRatePaise = Math.max(1, majorInputToMinor(clickRateMajor, 20));
+    const globalCpmPaise = Math.max(100, majorInputToMinor(globalCpmMajor, 20000));
     const minWithdrawalPaise = majorInputToMinor(minWithdrawalMajor, -1);
     if (!Number.isFinite(minWithdrawalPaise) || minWithdrawalPaise < 100) {
       pushToast(`Minimum withdrawal threshold must be at least ${meta.symbol}1.00.`, 'error');
@@ -146,7 +170,7 @@ export function AdminEarningsRatesSection({
           clickRatePaise,
           globalCpmPaise,
           countryRatesPaise: {
-            IN: Math.max(100, majorInputToMinor(countryInMajor, 25000)),
+            IN: Math.max(100, majorInputToMinor(countryInMajor, 20000)),
             US: Math.max(100, majorInputToMinor(countryUsMajor, 75000)),
             GB: Math.max(100, majorInputToMinor(countryGbMajor, 60000)),
             BD: Math.max(100, majorInputToMinor(countryBdMajor, 20000)),
@@ -213,10 +237,10 @@ export function AdminEarningsRatesSection({
               required
               disabled={!canWrite}
               value={clickRateMajor}
-              onChange={(e) => setClickRateMajor(e.target.value)}
+              onChange={(e) => handleClickRateChange(e.target.value)}
               className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono"
             />
-            <p className="mt-1 text-[11px] text-slate-500">Credited to publisher per verified click.</p>
+            <p className="mt-1 text-[11px] text-slate-500">Default {meta.symbol}0.20 per valid click/download (= {meta.symbol}200.00 / 1,000).</p>
           </div>
 
           <div>
@@ -350,7 +374,7 @@ export function AdminEarningsRatesSection({
               min="1"
               disabled={!canWrite}
               value={globalCpmMajor}
-              onChange={(e) => setGlobalCpmMajor(e.target.value)}
+              onChange={(e) => handleGlobalCpmChange(e.target.value)}
               className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono"
             />
           </div>

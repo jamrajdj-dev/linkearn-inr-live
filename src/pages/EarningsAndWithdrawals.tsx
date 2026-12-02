@@ -23,6 +23,7 @@ import {
 } from '../lib/core/accountValidators';
 import { buildCsv } from '../lib/core/sanitize';
 import { AnimatedTabPanel, MotionCard, StaggerGrid, StaggerItem } from '../components/PageMotion';
+import { LiveCpmBanner } from '../components/LiveCpmBanner';
 import { useToast } from '../components/ToastProvider';
 import { AppLink } from '../lib/router';
 import type {
@@ -67,8 +68,8 @@ export function EarningsAndWithdrawals({ mode }: { mode: 'earnings' | 'withdrawa
     todayWithdrawnPaise: 0,
     upiWithdrawalEnabled: true,
     bankWithdrawalEnabled: true,
-    clickRatePaise: 30,
-    globalCpmPaise: 30000,
+    clickRatePaise: 20,
+    globalCpmPaise: 20000,
   });
   const [transactions, setTransactions] = useState<WalletTransactionRecord[]>([]);
   const [upiAccounts, setUpiAccounts] = useState<UpiAccountSummary[]>([]);
@@ -426,6 +427,8 @@ export function EarningsAndWithdrawals({ mode }: { mode: 'earnings' | 'withdrawa
 
   return (
     <div className="space-y-6">
+      <LiveCpmBanner />
+
       {/* Top 5 INR Wallet Summary Cards */}
       <StaggerGrid stagger={0.05} className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <StaggerItem>

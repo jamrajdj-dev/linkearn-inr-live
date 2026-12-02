@@ -7,6 +7,7 @@ import { useAuth } from '../lib/authContext';
 import { formatINR, getCurrencyMeta } from '../lib/core/economics';
 import { AppLink } from '../lib/router';
 import { CaptchaWidget } from '../components/CaptchaWidget';
+import { LiveCpmBanner } from '../components/LiveCpmBanner';
 import {
   LinkFlowDiagram,
   MotionCard,
@@ -248,7 +249,7 @@ export function FeaturesPage() {
 }
 
 export function PricingPage() {
-  const { settings } = useAuth();
+  const { settings, activeCpmPaise, perCompletionPaise } = useAuth();
   const publisherShare = 100 - settings.platformCommissionPct;
 
   return (
@@ -263,15 +264,18 @@ export function PricingPage() {
         </p>
       </div>
 
+      <LiveCpmBanner />
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <MotionCard delay={0.04} highlight className="bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-xl p-7 space-y-4">
           <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">
             Standard Publisher Account
           </h2>
           <p className="font-display text-3xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-            {formatINR(0)} <span className="text-sm font-normal text-slate-500 dark:text-slate-400">/ month</span>
+            {formatINR(activeCpmPaise)} <span className="text-sm font-normal text-slate-500 dark:text-slate-400">/ 1,000 valid clicks &amp; downloads</span>
           </p>
           <ul className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300 pt-2">
+            <li>Per valid completion credit: {formatINR(perCompletionPaise)}</li>
             <li>Publisher revenue share: {publisherShare}% of verified partner revenue</li>
             <li>Platform commission: {settings.platformCommissionPct}%</li>
             <li>Referral bonus: {settings.referralCommissionPct}% of referred publisher earnings</li>

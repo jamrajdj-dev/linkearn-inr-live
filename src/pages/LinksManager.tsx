@@ -23,6 +23,7 @@ import { formatBytes } from '../lib/core/fileValidator';
 import { shareShortLink } from '../lib/core/shareUtils';
 import { AppLink, useRouter } from '../lib/router';
 import { GoogleAdSenseSlot } from '../components/GoogleAdSenseSlot';
+import { LiveCpmBanner } from '../components/LiveCpmBanner';
 import { AnimatedTabPanel, MotionCard } from '../components/PageMotion';
 import { useToast } from '../components/ToastProvider';
 import type { ShortLink } from '../types/linkearn';
@@ -430,6 +431,8 @@ export function LinksManager() {
 
   return (
     <div className="space-y-6">
+      <LiveCpmBanner />
+
       {/* Create Short Link / Mass Link Shrinker */}
       <MotionCard delay={0.04} highlight className="bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">

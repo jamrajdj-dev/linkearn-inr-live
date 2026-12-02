@@ -17,6 +17,7 @@ import { useI18n } from '../lib/core/i18n';
 import { formatINR, getCurrencyMeta } from '../lib/core/economics';
 import { AppLink, useRouter } from '../lib/router';
 import { GoogleAdSenseSlot } from '../components/GoogleAdSenseSlot';
+import { LiveCpmBanner } from '../components/LiveCpmBanner';
 import {
   AnimatedTabPanel,
   EarningsSparkAccent,
@@ -40,7 +41,7 @@ interface PublicStats {
 type HeroMode = 'url' | 'upload';
 
 export function PublicHome() {
-  const { firebaseUser, registeredUser, settings } = useAuth();
+  const { firebaseUser, registeredUser, settings, activeCpmPaise, perCompletionPaise } = useAuth();
   const isAuthenticatedUser = Boolean(registeredUser || firebaseUser);
   const { t } = useI18n();
   const { navigate } = useRouter();
@@ -330,24 +331,24 @@ export function PublicHome() {
               <p className="text-xs sm:text-sm text-slate-600 dark:text-[#8b849b] leading-relaxed">
                 Every verified short link click and file download credits {currencyMeta.code} directly to your wallet at{' '}
                 <span className="font-mono font-semibold text-slate-900 dark:text-white">
-                  {formatINR(settings.clickRatePaise ?? 30)}
+                  {formatINR(perCompletionPaise)}
                 </span>{' '}
-                per valid click, paid via UPI or Bank Transfer.
+                per valid completion ({formatINR(activeCpmPaise)} per 1,000), paid via UPI or Bank Transfer.
               </p>
 
               <div className="divide-y divide-slate-100 dark:divide-[#2a2342] border border-slate-200 dark:border-[#2a2342] rounded-xl bg-slate-50/80 dark:bg-[#120e1f] px-4">
                 {[
                   {
-                    views: '1,000 verified clicks',
-                    amount: formatINR(1000 * (settings.clickRatePaise ?? 30)),
+                    views: '1,000 verified clicks & downloads',
+                    amount: formatINR(activeCpmPaise),
                   },
                   {
-                    views: '5,000 verified clicks',
-                    amount: formatINR(5000 * (settings.clickRatePaise ?? 30)),
+                    views: '5,000 verified clicks & downloads',
+                    amount: formatINR(5 * activeCpmPaise),
                   },
                   {
                     views: '10,000 verified clicks / day',
-                    amount: formatINR(10000 * (settings.clickRatePaise ?? 30)),
+                    amount: formatINR(10 * activeCpmPaise),
                   },
                 ].map((tier) => (
                   <div key={tier.views} className="py-2.5 flex items-center justify-between gap-2 text-xs">
@@ -372,8 +373,11 @@ export function PublicHome() {
           </motion.div>
         </div>
 
+        {/* Live CPM Payout Rate Banner */}
+        <LiveCpmBanner className="mt-8" />
+
         {/* Structured Staggered 4-Metric Strip */}
-        <StaggerGrid stagger={0.07} className="mt-10 grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StaggerGrid stagger={0.07} className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-4">
           <StaggerItem>
             <div className="le-wipe-card le-structured-box h-full bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl p-5">
               <p className="text-xs font-medium text-slate-500 dark:text-[#8b849b]">Countdown Gate</p>
@@ -496,7 +500,7 @@ export function PublicHome() {
                 <div className="p-3.5 rounded-xl border border-slate-200 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]">
                   <p className="text-slate-500 dark:text-[#8b849b]">Monthly Potential</p>
                   <p className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-[#f5f7ff] tabular-nums">
-                    {formatINR(10000 * 30 * (settings.clickRatePaise ?? 30))}
+                    {formatINR(300 * activeCpmPaise)}
                   </p>
                 </div>
                 <div className="p-3.5 rounded-xl border border-slate-200 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]">

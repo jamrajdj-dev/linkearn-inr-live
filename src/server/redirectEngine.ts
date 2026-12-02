@@ -168,6 +168,8 @@ export class RedirectEngine {
     blockProxyTraffic?: boolean;
     proxyDetected?: { isProxy: boolean; reason?: string };
     dailyCapExceeded?: boolean;
+    cooldownExceeded?: boolean;
+    cooldownMinutes?: number;
     nowMs?: number;
   }): {
     sessionId: string;
@@ -189,6 +191,7 @@ export class RedirectEngine {
       totalSteps > 1
         ? Math.min(30, Math.max(2, Math.round(params.stepWaitSeconds ?? 5)))
         : singleWaitSeconds;
+    const cooldownMinutes = Math.max(1, Math.round(params.cooldownMinutes ?? 15));
 
     const ipHash = this.hashIp(params.ip);
     const dedupeKey = `${ipHash}:${params.shortCode}`;
@@ -206,9 +209,9 @@ export class RedirectEngine {
     } else if (params.dailyCapExceeded) {
       fraudStatus = 'duplicate';
       fraudReason = 'Daily click limit per IP address reached.';
-    } else if (nowMs - lastSeen < 10 * 60_000) {
+    } else if (params.cooldownExceeded || nowMs - lastSeen < cooldownMinutes * 60_000) {
       fraudStatus = 'duplicate';
-      fraudReason = 'Duplicate visitor session within 10-minute cooldown.';
+      fraudReason = `Duplicate visitor session within ${cooldownMinutes}-minute cooldown.`;
     } else {
       this.recentSessionDedupe.set(dedupeKey, nowMs);
     }
@@ -534,6 +537,8 @@ export class RedirectEngine {
     blockProxyTraffic?: boolean;
     proxyDetected?: { isProxy: boolean; reason?: string };
     dailyCapExceeded?: boolean;
+    cooldownExceeded?: boolean;
+    cooldownMinutes?: number;
     nowMs?: number;
   }): {
     session: StoredRedirectFlowSession;
@@ -545,6 +550,7 @@ export class RedirectEngine {
     const normalized = normalizeStepConfigs(params.stepConfigs);
     const enabledSteps = getEnabledSteps(normalized);
     const firstStep = enabledSteps[0];
+    const cooldownMinutes = Math.max(1, Math.round(params.cooldownMinutes ?? 15));
 
     const ipHash = this.hashIp(params.ip);
     const dedupeKey = `flow:${ipHash}:${params.shortCode}`;
@@ -562,9 +568,9 @@ export class RedirectEngine {
     } else if (params.dailyCapExceeded) {
       fraudStatus = 'duplicate';
       fraudReason = 'Daily click limit per IP address reached.';
-    } else if (nowMs - lastSeen < 10 * 60_000) {
+    } else if (params.cooldownExceeded || nowMs - lastSeen < cooldownMinutes * 60_000) {
       fraudStatus = 'duplicate';
-      fraudReason = 'Duplicate visitor session within 10-minute cooldown.';
+      fraudReason = `Duplicate visitor session within ${cooldownMinutes}-minute cooldown.`;
     } else {
       this.recentSessionDedupe.set(dedupeKey, nowMs);
     }

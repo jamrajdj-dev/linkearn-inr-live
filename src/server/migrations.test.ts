@@ -60,7 +60,10 @@ test('runVaultMigrations upgrades legacy v0 state to current schema version idem
   assert.ok(Array.isArray(legacyState.withdrawals));
   assert.ok(Array.isArray(legacyState.supportTickets));
   assert.ok(legacyState.adSettings);
-  assert.equal(legacyState.adSettings.globalCpmPaise, 30000);
+  assert.equal(legacyState.adSettings.globalCpmPaise, 20000);
+  assert.equal(legacyState.adSettings.countryRatesPaise.IN, 20000);
+  assert.equal(legacyState.adSettings.countryRatesPaise.GLOBAL, 20000);
+  assert.equal(legacyState.websiteSettings.clickRatePaise, 20);
   assert.equal(legacyState.websiteSettings.whatsappUrl, '');
   assert.equal(legacyState.websiteSettings.upiWithdrawalEnabled, true);
   assert.equal(legacyState.websiteSettings.bankWithdrawalEnabled, true);
@@ -81,6 +84,27 @@ test('runVaultMigrations upgrades legacy v0 state to current schema version idem
   assert.equal(secondRun.changed, false);
   assert.equal(secondRun.appliedCount, 0);
   assert.equal(legacyState.appliedMigrations.length, CURRENT_VAULT_SCHEMA_VERSION);
+});
+
+test('runVaultMigrations v16 preserves custom admin CPM while upgrading untouched v15 defaults to INR 200', () => {
+  const customV15 = {
+    schemaVersion: 15,
+    appliedMigrations: [],
+    adminSetupLocked: true,
+    adminAccounts: [],
+    websiteSettings: { clickRatePaise: 45 },
+    adSettings: {
+      globalCpmPaise: 45000,
+      countryRatesPaise: { IN: 42000, GLOBAL: 45000 },
+    },
+  } as unknown as VaultDatabaseState;
+
+  const res = runVaultMigrations(customV15);
+  assert.equal(res.changed, true);
+  assert.equal(customV15.schemaVersion, CURRENT_VAULT_SCHEMA_VERSION);
+  assert.equal(customV15.websiteSettings.clickRatePaise, 45);
+  assert.equal(customV15.adSettings.globalCpmPaise, 45000);
+  assert.equal(customV15.adSettings.countryRatesPaise.IN, 42000);
 });
 
 test('validateIntegrationPayload validates required public fields, URLs, and secret lengths', () => {

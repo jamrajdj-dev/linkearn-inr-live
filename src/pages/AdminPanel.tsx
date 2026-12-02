@@ -223,7 +223,7 @@ export function AdminPanel({
     dailyWithdrawalLimitPaise: 500000,
     upiWithdrawalEnabled: true,
     bankWithdrawalEnabled: true,
-    clickRatePaise: 30,
+    clickRatePaise: 20,
     platformCommissionPct: 30,
     referralCommissionPct: 10,
     referralEnabled: true,
@@ -249,8 +249,8 @@ export function AdminPanel({
   const [uploadingBrandLogo, setUploadingBrandLogo] = useState(false);
 
   const [adSettingsForm, setAdSettingsForm] = useState<AdPlatformSettings>({
-    globalCpmPaise: 30000,
-    countryRatesPaise: { IN: 25000, US: 75000, GB: 60000, BD: 20000, GLOBAL: 30000 },
+    globalCpmPaise: 20000,
+    countryRatesPaise: { IN: 20000, US: 75000, GB: 60000, BD: 20000, GLOBAL: 20000 },
     adFrequencyPerVisit: 2,
     showDesktopAds: true,
     showMobileAds: true,
@@ -1083,7 +1083,7 @@ export function AdminPanel({
                       return;
                     }
                     pushToast('Global & country-wise CPM, ad placements, and fraud policy saved.', 'success');
-                    await loadServerAdminData();
+                    await Promise.all([refreshPublicSettings(), loadServerAdminData()]);
                   }}
                   className="le-glow-card bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-xl p-5 space-y-4 text-xs"
                 >
@@ -1123,7 +1123,7 @@ export function AdminPanel({
                           type="number"
                           min={1000}
                           step={500}
-                          value={adSettingsForm.countryRatesPaise[cc] ?? 30000}
+                          value={adSettingsForm.countryRatesPaise[cc] ?? 20000}
                           onChange={(e) =>
                             setAdSettingsForm({
                               ...adSettingsForm,
@@ -1136,7 +1136,7 @@ export function AdminPanel({
                           className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono"
                         />
                         <span className="text-[11px] text-slate-500">
-                          {formatINR(adSettingsForm.countryRatesPaise[cc] ?? 30000)}
+                          {formatINR(adSettingsForm.countryRatesPaise[cc] ?? 20000)}
                         </span>
                       </div>
                     ))}
@@ -1819,7 +1819,7 @@ export function AdminPanel({
                   </div>
                   <div>
                     <label className="block font-medium mb-1">
-                      Verified Click Rate (Paise — e.g. 30 = ₹0.30)
+                      Verified Click Rate (Paise — e.g. 20 = ₹0.20 / ₹200 per 1K)
                     </label>
                     <input
                       type="number"
@@ -2001,7 +2001,7 @@ export function AdminPanel({
                     return;
                   }
                   pushToast('Global publisher announcement banner updated.', 'success');
-                  await loadServerAdminData();
+                  await Promise.all([refreshPublicSettings(), loadServerAdminData()]);
                 }}
                 className="le-glow-card bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-xl p-6 space-y-4 text-xs"
               >

@@ -278,10 +278,46 @@ test('Short link clicks credit publisher & referrer wallets, support tickets & R
       browser: 'Chrome',
       country: 'GLOBAL',
       ip: '1.2.3.4',
+      enforceCooldown: true,
     });
-    assert.equal(clickRes.earnedPaise, 30);
-    assert.equal(store.getUserWallet(child.user!.id).availableBalancePaise, 30);
-    assert.equal(store.getUserWallet(referrer.user!.id).referralEarningsPaise, 3); // 10% of 30 paise
+    assert.equal(clickRes.earnedPaise, 20);
+    assert.equal(store.getUserWallet(child.user!.id).availableBalancePaise, 20);
+    assert.equal(store.getUserWallet(referrer.user!.id).referralEarningsPaise, 2); // 10% of 20 paise
+
+    // Rapid repeat from same IP + shortCode inside cooldown must NOT credit again
+    const cooldownClick = store.recordShortLinkClick({
+      shortCode: 'clk01',
+      status: 'valid',
+      device: 'Desktop',
+      browser: 'Chrome',
+      country: 'IN',
+      ip: '1.2.3.4',
+      enforceCooldown: true,
+    });
+    assert.equal(cooldownClick.earnedPaise, 0);
+    assert.equal(store.getUserWallet(child.user!.id).availableBalancePaise, 20);
+
+    // Admin updating CPM to ₹350 / 1,000 immediately updates clickRatePaise & new visitor rewards
+    const rateUpdate = store.updateCurrencyAndRatesSettings(
+      { globalCpmPaise: 35000 },
+      'adm_1',
+      'admin@linkearn.in'
+    );
+    assert.equal(rateUpdate.ok, true);
+    assert.equal(store.getWebsiteSettings().clickRatePaise, 35);
+    assert.equal(store.getAdSettings().countryRatesPaise.IN, 35000);
+
+    const newVisitorClick = store.recordShortLinkClick({
+      shortCode: 'clk01',
+      status: 'valid',
+      device: 'Mobile',
+      browser: 'Chrome',
+      country: 'IN',
+      ip: '5.6.7.8',
+      enforceCooldown: true,
+    });
+    assert.equal(newVisitorClick.earnedPaise, 35);
+    assert.equal(store.getUserWallet(child.user!.id).availableBalancePaise, 55);
 
     // Support ticket flow
     const ticket = store.createSupportTicket({

@@ -11,6 +11,8 @@ import firebaseConfig from './firebase-applet-config.json' with { type: 'json' }
 import { validateDestinationUrl } from './src/lib/core/urlValidator.ts';
 import { generateShortCode, validateCustomAlias } from './src/lib/core/shortCode.ts';
 import {
+  cleanOriginalFilename,
+  formatContentDispositionAttachment,
   getExtension,
   hasExecutableMagicBytes,
   validateUploadedFile,
@@ -87,6 +89,7 @@ vault.seedGoogleAuthIfUnconfigured(
 const localStorageVault = new LocalPrivateVaultStorage();
 const adNetworkSecrets = new Map<string, string>();
 const usedDownloadTokens = new Set<string>();
+const usedUnlockSessionIds = new Set<string>();
 const pendingTwoFactorSecrets = new Map<string, string>();
 const REDIRECT_FLOW_COOKIE = 'le_rflow';
 
@@ -1322,6 +1325,8 @@ async function startServer() {
     const stepWaitSeconds = Math.min(30, Math.max(2, Math.round(website.redirectStepSeconds ?? 5)));
     const proxyDetected = detectProxyTraffic(req.headers as Record<string, string | string[] | undefined>);
     const dailyCapExceeded = vault.hasReachedDailyClickCap(ip);
+    const cooldownExceeded = vault.isWithinClickCooldown(ip, shortCode);
+    const cooldownMinutes = adSettings.replayWindowMinutes || 15;
 
     const session = redirectEngine.issueSession({
       shortCode,
@@ -1335,6 +1340,8 @@ async function startServer() {
       blockProxyTraffic: adSettings.blockProxyTraffic,
       proxyDetected,
       dailyCapExceeded,
+      cooldownExceeded,
+      cooldownMinutes,
     });
 
     res.json(session);
@@ -1393,7 +1400,7 @@ async function startServer() {
               : 'Other';
       const clickStatus = decoded.isEligible
         ? 'valid'
-        : decoded.fraudReason?.toLowerCase().includes('bot')
+        : /bot|headless|proxy|anonymizer/i.test(decoded.fraudReason || '')
           ? 'bot_blocked'
           : 'duplicate';
 
@@ -1404,6 +1411,7 @@ async function startServer() {
         browser,
         country: String(req.headers['cf-ipcountry'] || 'IN').slice(0, 2).toUpperCase(),
         ip: getClientIp(req),
+        enforceCooldown: true,
       });
     }
 
@@ -1546,6 +1554,8 @@ async function startServer() {
     const adSettings = vault.getAdSettings();
     const proxyDetected = detectProxyTraffic(req.headers as Record<string, string | string[] | undefined>);
     const dailyCapExceeded = vault.hasReachedDailyClickCap(ip);
+    const cooldownExceeded = vault.isWithinClickCooldown(ip, shortCode);
+    const cooldownMinutes = adSettings.replayWindowMinutes || 15;
     const { session, flowToken, enabledSteps, redirectTo } = redirectEngine.startFlow({
       shortCode,
       targetType,
@@ -1559,6 +1569,8 @@ async function startServer() {
       blockProxyTraffic: adSettings.blockProxyTraffic,
       proxyDetected,
       dailyCapExceeded,
+      cooldownExceeded,
+      cooldownMinutes,
     });
 
     vault.saveRedirectFlowSession(session);
@@ -1748,7 +1760,7 @@ async function startServer() {
                 : 'Other';
         const clickStatus = session.isEligible
           ? 'valid'
-          : session.fraudReason?.toLowerCase().includes('bot')
+          : session.fraudStatus === 'bot_blocked' || /bot|headless|proxy|anonymizer/i.test(session.fraudReason || '')
             ? 'bot_blocked'
             : 'duplicate';
         vault.recordShortLinkClick({
@@ -1758,6 +1770,8 @@ async function startServer() {
           browser,
           country: String(req.headers['cf-ipcountry'] || 'IN').slice(0, 2).toUpperCase(),
           ip: getClientIp(req),
+          enforceCooldown: true,
+          transactionType: session.targetType === 'file' ? 'file_earning' : 'link_earning',
         });
       }
       session.rewardCredited = true;
@@ -1859,7 +1873,7 @@ async function startServer() {
         ownerId: file.ownerId,
         status: session.isEligible
           ? 'valid'
-          : session.fraudReason?.toLowerCase().includes('bot')
+          : session.fraudStatus === 'bot_blocked' || /bot|headless|proxy|anonymizer/i.test(session.fraudReason || '')
             ? 'bot_blocked'
             : 'duplicate',
         reason: session.fraudReason || 'Verified 8-step download unlocked',
@@ -1881,7 +1895,8 @@ async function startServer() {
         ok: true,
         targetType: 'file',
         downloadUrl: `/api/download/file/${encodeURIComponent(downloadToken)}`,
-        fileName: file.sanitizedName,
+        fileName: file.originalName || file.sanitizedName,
+        sanitizedName: file.sanitizedName,
         expiresInSeconds: 300,
       });
       return;
@@ -2002,7 +2017,7 @@ async function startServer() {
           shortCode,
           ownerId: actor.uid,
           ownerEmail: actor.email,
-          originalName: uploaded.originalname.slice(0, 160),
+          originalName: cleanOriginalFilename(uploaded.originalname, validation.sanitizedName),
           sanitizedName: validation.sanitizedName,
           extension: validation.extension,
           category: validation.category,
@@ -2215,9 +2230,11 @@ async function startServer() {
     res.json({
       shortCode: file.shortCode,
       fileId: file.fileId,
-      fileName: file.sanitizedName,
+      fileName: file.originalName || file.sanitizedName,
+      sanitizedName: file.sanitizedName,
       extension: file.extension,
       category: file.category,
+      mimeType: file.mimeType,
       sizeBytes: file.sizeBytes,
       sha256Prefix: file.sha256.slice(0, 16),
       scanStatus: file.scanStatus,
@@ -2268,6 +2285,12 @@ async function startServer() {
       vault.getWebsiteSettings().downloadCountdownSeconds ||
       10;
 
+    const adSettings = vault.getAdSettings();
+    const proxyDetected = detectProxyTraffic(req.headers as Record<string, string | string[] | undefined>);
+    const dailyCapExceeded = vault.hasReachedDailyClickCap(ip);
+    const cooldownExceeded = vault.isWithinClickCooldown(ip, file.shortCode);
+    const cooldownMinutes = adSettings.replayWindowMinutes || 15;
+
     const session = redirectEngine.issueSession({
       shortCode: file.shortCode,
       ownerId: file.ownerId,
@@ -2275,6 +2298,11 @@ async function startServer() {
       ip,
       userAgent: String(req.headers['user-agent'] || ''),
       requiredWaitSeconds: waitSeconds,
+      blockProxyTraffic: adSettings.blockProxyTraffic,
+      proxyDetected,
+      dailyCapExceeded,
+      cooldownExceeded,
+      cooldownMinutes,
     });
 
     res.json(session);
@@ -2305,15 +2333,22 @@ async function startServer() {
       return;
     }
 
+    if (usedUnlockSessionIds.has(decodedSession.sessionId)) {
+      res.status(409).json({ error: 'Download unlock already completed for this session.' });
+      return;
+    }
+    usedUnlockSessionIds.add(decodedSession.sessionId);
+
     const file = vault.getUploadedFileByCode(decodedSession.shortCode);
     if (!file || file.status !== 'active' || file.scanStatus === 'quarantined') {
       res.status(403).json({ error: 'File unavailable for download.' });
       return;
     }
 
+    const clientIp = getClientIp(req);
     const ipHash = crypto
       .createHash('sha256')
-      .update(getClientIp(req))
+      .update(clientIp)
       .digest('hex')
       .slice(0, 16);
     const ua = String(req.headers['user-agent'] || '');
@@ -2322,18 +2357,48 @@ async function startServer() {
       : /ipad|tablet/i.test(ua)
       ? 'Tablet'
       : 'Desktop';
+    const browser = /edg/i.test(ua)
+      ? 'Edge'
+      : /firefox/i.test(ua)
+        ? 'Firefox'
+        : /safari/i.test(ua) && !/chrome/i.test(ua)
+          ? 'Safari'
+          : /chrome/i.test(ua)
+            ? 'Chrome'
+            : 'Other';
+    const baseStatus: 'valid' | 'duplicate' | 'bot_blocked' = decodedSession.isEligible
+      ? 'valid'
+      : /bot|headless|proxy|anonymizer/i.test(decodedSession.fraudReason || '')
+      ? 'bot_blocked'
+      : 'duplicate';
+
+    let finalDownloadStatus: 'valid' | 'invalid' | 'duplicate' | 'bot_blocked' = baseStatus;
+    if (vault.getApiShortLinkByCode(file.shortCode)) {
+      const clickOutcome = vault.recordShortLinkClick({
+        shortCode: file.shortCode,
+        status: baseStatus,
+        device,
+        browser,
+        country: String(req.headers['cf-ipcountry'] || 'IN').slice(0, 2).toUpperCase(),
+        ip: clientIp,
+        enforceCooldown: true,
+        transactionType: 'file_earning',
+      });
+      finalDownloadStatus = clickOutcome.recordedStatus;
+    } else if (finalDownloadStatus === 'valid' && vault.isWithinClickCooldown(clientIp, file.shortCode)) {
+      finalDownloadStatus = 'duplicate';
+    }
 
     vault.recordDownloadEvent({
       eventId: `dl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
       shortCode: file.shortCode,
       fileId: file.fileId,
       ownerId: file.ownerId,
-      status: decodedSession.isEligible
-        ? 'valid'
-        : decodedSession.fraudReason?.toLowerCase().includes('bot')
-        ? 'bot_blocked'
-        : 'duplicate',
-      reason: decodedSession.fraudReason || 'Verified download unlocked after countdown',
+      status: finalDownloadStatus === 'invalid' ? 'duplicate' : finalDownloadStatus,
+      reason:
+        finalDownloadStatus !== baseStatus
+          ? 'Duplicate visitor session within cooldown window.'
+          : decodedSession.fraudReason || 'Verified download unlocked after countdown',
       ipHash,
       device,
       createdAt: new Date().toISOString(),
@@ -2351,7 +2416,8 @@ async function startServer() {
     res.json({
       ok: true,
       downloadUrl: `/api/download/file/${encodeURIComponent(downloadToken)}`,
-      fileName: file.sanitizedName,
+      fileName: file.originalName || file.sanitizedName,
+      sanitizedName: file.sanitizedName,
       expiresInSeconds: 300,
     });
   });
@@ -2393,10 +2459,10 @@ async function startServer() {
         storageKey: file.storageKey,
       });
       usedDownloadTokens.add(payload.nonce);
-      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="${file.sanitizedName.replace(/"/g, '')}"`
+        formatContentDispositionAttachment(file.originalName, file.sanitizedName)
       );
       res.setHeader('X-Content-Type-Options', 'nosniff');
       stream.pipe(res);
