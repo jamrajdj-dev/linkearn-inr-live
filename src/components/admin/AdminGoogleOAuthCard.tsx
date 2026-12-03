@@ -1,7 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  RotateCcw,
+  ShieldCheck,
+} from 'lucide-react';
 import { useToast } from '../ToastProvider';
 import { apiFetch } from '../../lib/sessionMemory';
+import { validateGoogleOAuthRedirectUri } from '../../lib/core/googleOAuthConfig';
 import type { GoogleOAuthAdminView } from '../../types/linkearn';
 
 export function AdminGoogleOAuthCard({
@@ -21,10 +30,28 @@ export function AdminGoogleOAuthCard({
   const [meta, setMeta] = useState<GoogleOAuthAdminView | null>(null);
   const [copiedUri, setCopiedUri] = useState(false);
 
-  const redirectUri =
+  const defaultOriginRedirectUri =
     typeof window !== 'undefined'
       ? `${window.location.origin}/api/auth/google/callback`
       : '/api/auth/google/callback';
+
+  const [redirectUriInput, setRedirectUriInput] = useState(defaultOriginRedirectUri);
+  const [useDefaultRedirect, setUseDefaultRedirect] = useState(true);
+  const [redirectUriError, setRedirectUriError] = useState<string | null>(null);
+
+  const fallbackRedirectUri = (meta?.envRedirectUri || '').trim() || defaultOriginRedirectUri;
+
+  const applyLoadedConfig = (cfg: GoogleOAuthAdminView | undefined) => {
+    if (!cfg) return;
+    setMeta(cfg);
+    setClientId(cfg.clientId || '');
+    setEnabled(cfg.configured ? Boolean(cfg.enabled) : true);
+    const fallback = (cfg.envRedirectUri || '').trim() || defaultOriginRedirectUri;
+    const savedCustom = (cfg.redirectUri || '').trim();
+    setUseDefaultRedirect(!savedCustom);
+    setRedirectUriInput(savedCustom || fallback);
+    setRedirectUriError(null);
+  };
 
   const loadConfig = async () => {
     setLoading(true);
@@ -33,11 +60,7 @@ export function AdminGoogleOAuthCard({
       if (!res.ok) return;
       const data = await res.json();
       const cfg = (data?.googleOAuth || data?.config) as GoogleOAuthAdminView | undefined;
-      if (cfg) {
-        setMeta(cfg);
-        setClientId(cfg.clientId || '');
-        setEnabled(cfg.configured ? Boolean(cfg.enabled) : true);
-      }
+      applyLoadedConfig(cfg);
     } finally {
       setLoading(false);
     }
@@ -47,9 +70,11 @@ export function AdminGoogleOAuthCard({
     void loadConfig();
   }, []);
 
+  const effectivePreviewUri = redirectUriInput.trim() || fallbackRedirectUri;
+
   const handleCopyRedirectUri = async () => {
     try {
-      await navigator.clipboard.writeText(redirectUri);
+      await navigator.clipboard.writeText(effectivePreviewUri);
       setCopiedUri(true);
       pushToast('Authorized Redirect URI copied to clipboard.', 'success');
       setTimeout(() => setCopiedUri(false), 1800);
@@ -58,17 +83,35 @@ export function AdminGoogleOAuthCard({
     }
   };
 
+  const handleResetDefaultRedirectUri = () => {
+    setRedirectUriInput(fallbackRedirectUri);
+    setUseDefaultRedirect(true);
+    setRedirectUriError(null);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canWrite) {
       pushToast('Current admin role is read-only for authentication settings.', 'error');
       return;
     }
+
+    const candidateRedirectUri = useDefaultRedirect ? '' : redirectUriInput.trim();
+    const uriValidation = validateGoogleOAuthRedirectUri(candidateRedirectUri);
+    if (!uriValidation.valid) {
+      const msg = uriValidation.error || 'Enter a valid HTTP or HTTPS Authorized Redirect URI.';
+      setRedirectUriError(msg);
+      pushToast(msg, 'error');
+      return;
+    }
+
+    setRedirectUriError(null);
     setSaving(true);
     try {
       const payload: Record<string, unknown> = {
         clientId: clientId.trim(),
         enabled,
+        redirectUri: uriValidation.normalized,
       };
       if (clientSecret.trim()) {
         payload.clientSecret = clientSecret.trim();
@@ -85,11 +128,7 @@ export function AdminGoogleOAuthCard({
         return;
       }
       const cfg = (data?.googleOAuth || data?.config) as GoogleOAuthAdminView | undefined;
-      if (cfg) {
-        setMeta(cfg);
-        setClientId(cfg.clientId || '');
-        setEnabled(Boolean(cfg.enabled));
-      }
+      applyLoadedConfig(cfg);
       setClientSecret('');
       pushToast('Google OAuth settings saved cleanly.', 'success');
       await onSaved?.();
@@ -101,6 +140,7 @@ export function AdminGoogleOAuthCard({
   };
 
   const isCustomOAuthReady = Boolean(meta?.hasClientSecret && clientId.trim());
+  const isCustomRedirectActive = !useDefaultRedirect && Boolean(redirectUriInput.trim());
 
   return (
     <form
@@ -131,7 +171,7 @@ export function AdminGoogleOAuthCard({
             <span>No-Code Google OAuth (&ldquo;Continue with Google&rdquo;)</span>
           </h2>
           <p className="mt-1 text-slate-500 dark:text-[#8b849b]">
-            Enter your Google Cloud OAuth 2.0 Client ID and Client Secret directly from this panel so users can sign up and log in with Google without editing code or server environment files.
+            Enter your Google Cloud OAuth 2.0 Client ID, Client Secret, and Authorized Redirect URI directly from this panel so users can sign up and log in with Google without editing code.
           </p>
         </div>
 
@@ -153,39 +193,82 @@ export function AdminGoogleOAuthCard({
         </span>
       </div>
 
-      {/* Authorized Redirect URI Box */}
+      {/* Editable Authorized Redirect URI Box */}
       <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#120e1f] border border-slate-200 dark:border-[#2a2342] space-y-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <label
             htmlFor="google-oauth-redirect-uri"
             className="font-semibold text-slate-900 dark:text-white"
           >
-            Authorized Redirect URI (Paste into Google Cloud Console)
+            Authorized Redirect URI (Editable · Paste matching URI into Google Cloud Console)
           </label>
-          <span className="text-[11px] text-slate-500 dark:text-[#8b849b]">Read-only</span>
+          <span
+            className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
+              isCustomRedirectActive
+                ? 'bg-[#8a2be2]/15 text-[#8a2be2] dark:text-[#c792ff]'
+                : 'bg-[#3977FF]/15 text-[#3977FF]'
+            }`}
+          >
+            {isCustomRedirectActive
+              ? 'Custom Redirect URI'
+              : meta?.envRedirectUri
+              ? 'Env Default Fallback'
+              : 'Auto Default Fallback'}
+          </span>
         </div>
-        <div className="flex items-center gap-2">
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <input
             id="google-oauth-redirect-uri"
-            type="text"
-            readOnly
-            value={redirectUri}
-            onFocus={(e) => e.currentTarget.select()}
-            className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-white dark:bg-[#1a1528] font-mono text-[11px] text-slate-700 dark:text-slate-200 select-all"
+            type="url"
+            disabled={loading || !canWrite}
+            value={redirectUriInput}
+            placeholder={fallbackRedirectUri}
+            onChange={(e) => {
+              const val = e.target.value;
+              setRedirectUriInput(val);
+              setUseDefaultRedirect(val.trim() === '');
+              if (redirectUriError) setRedirectUriError(null);
+            }}
+            aria-invalid={Boolean(redirectUriError)}
+            className={`w-full sm:w-auto sm:flex-1 h-9 px-3 rounded-lg border bg-white dark:bg-[#1a1528] font-mono text-[11px] text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 ${
+              redirectUriError
+                ? 'border-[#E05252] focus:ring-[#E05252]/30'
+                : 'border-slate-300 dark:border-[#2a2342] focus:ring-[#8a2be2]/30'
+            }`}
           />
-          <button
-            type="button"
-            onClick={() => void handleCopyRedirectUri()}
-            className="h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-white dark:bg-[#1a1528] hover:border-[#8a2be2]/50 font-semibold inline-flex items-center gap-1.5 shrink-0"
-          >
-            {copiedUri ? <Check className="w-3.5 h-3.5 text-[#16a36a]" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copiedUri ? 'Copied' : 'Copy'}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={loading || !canWrite || useDefaultRedirect}
+              onClick={handleResetDefaultRedirectUri}
+              title="Reset to automatic origin fallback"
+              className="h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-white dark:bg-[#1a1528] hover:border-[#3977FF]/50 disabled:opacity-50 font-semibold inline-flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Use Default</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCopyRedirectUri()}
+              className="h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-white dark:bg-[#1a1528] hover:border-[#8a2be2]/50 font-semibold inline-flex items-center gap-1.5"
+            >
+              {copiedUri ? <Check className="w-3.5 h-3.5 text-[#16a36a]" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedUri ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
         </div>
-        <p className="text-[11px] text-slate-500 dark:text-[#8b849b]">
-          For persistent auto-setup across ephemeral cloud redeploys (e.g. Render), you can also set{' '}
-          <code className="font-mono">GOOGLE_OAUTH_CLIENT_ID</code> and{' '}
-          <code className="font-mono">GOOGLE_OAUTH_CLIENT_SECRET</code> in your host environment variables.
+
+        {redirectUriError && (
+          <p className="text-[11px] font-medium text-[#E05252] break-words">{redirectUriError}</p>
+        )}
+
+        <p className="text-[11px] text-slate-500 dark:text-[#8b849b] leading-relaxed break-words">
+          Leave as-is or click <strong>Use Default</strong> to automatically use{' '}
+          <code className="font-mono break-all">{defaultOriginRedirectUri}</code>. You can also configure{' '}
+          <code className="font-mono break-all">GOOGLE_OAUTH_CLIENT_ID</code>,{' '}
+          <code className="font-mono break-all">GOOGLE_OAUTH_CLIENT_SECRET</code>, and{' '}
+          <code className="font-mono break-all">GOOGLE_OAUTH_REDIRECT_URI</code> in your host environment variables.
         </p>
       </div>
 

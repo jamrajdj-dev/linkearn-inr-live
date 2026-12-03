@@ -9,6 +9,16 @@ import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
 import { validateDestinationUrl } from './src/lib/core/urlValidator.ts';
+import {
+  resolveEffectiveGoogleRedirectUri,
+  validateGoogleOAuthRedirectUri,
+} from './src/lib/core/googleOAuthConfig.ts';
+import {
+  inferFaviconMimeType,
+  resolveEffectiveFaviconUrl,
+  sanitizeBrandSvg,
+} from './src/lib/core/brandLogoValidator.ts';
+import { applyBrandHeadToHtml } from './src/lib/core/brandSeoHtml.ts';
 import { generateShortCode, validateCustomAlias } from './src/lib/core/shortCode.ts';
 import {
   cleanOriginalFilename,
@@ -84,8 +94,11 @@ const vault = new VaultStore();
 vault.seedDefaultAdSenseIfUnset(DEFAULT_ADSENSE_PUBLISHER_ID);
 vault.seedGoogleAuthIfUnconfigured(
   process.env.GOOGLE_OAUTH_CLIENT_ID,
-  process.env.GOOGLE_OAUTH_CLIENT_SECRET
+  process.env.GOOGLE_OAUTH_CLIENT_SECRET,
+  process.env.GOOGLE_OAUTH_REDIRECT_URI
 );
+vault.seedBrandLogoIfDefault(process.env.WEBSITE_LOGO_URL || process.env.BRAND_LOGO_URL);
+vault.seedBrandFaviconIfDefault(process.env.WEBSITE_FAVICON_URL || process.env.BRAND_FAVICON_URL);
 const localStorageVault = new LocalPrivateVaultStorage();
 const adNetworkSecrets = new Map<string, string>();
 const usedDownloadTokens = new Set<string>();
@@ -606,11 +619,13 @@ async function startServer() {
     jpeg: 'image/jpeg',
     webp: 'image/webp',
     gif: 'image/gif',
+    svg: 'image/svg+xml',
+    ico: 'image/x-icon',
   };
 
   app.get('/api/public/brand-asset/:key', (req, res) => {
     const key = String(req.params.key || '').trim();
-    const match = /^brand_[a-f0-9-]+\.(png|jpg|jpeg|webp|gif)$/i.exec(key);
+    const match = /^brand_[a-f0-9-]+\.(png|jpg|jpeg|webp|gif|svg|ico)$/i.exec(key);
     if (!match) {
       res.status(404).json({ error: 'Brand asset not found.' });
       return;
@@ -618,14 +633,140 @@ async function startServer() {
     try {
       const ext = match[1].toLowerCase();
       const mime = BRAND_ASSET_MIME_MAP[ext] || 'application/octet-stream';
-      const stream = localStorageVault.readStream(key);
-      res.setHeader('Content-Type', mime);
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      stream.pipe(res);
+      const fullPath = localStorageVault.resolveSafePath(key);
+      const sendHeaders = (resolvedMime: string) => {
+        res.setHeader(
+          'Content-Type',
+          ext === 'svg' ? 'image/svg+xml; charset=utf-8' : resolvedMime
+        );
+        if (ext === 'svg') {
+          res.setHeader(
+            'Content-Security-Policy',
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+          );
+        }
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+      };
+
+      if (fs.existsSync(fullPath)) {
+        sendHeaders(mime);
+        fs.createReadStream(fullPath).pipe(res);
+        return;
+      }
+
+      const stored = vault.getBrandAsset(key);
+      if (stored) {
+        try {
+          fs.writeFileSync(fullPath, stored.buffer, { mode: 0o600 });
+        } catch {
+          // Serve directly from vault memory if disk is read-only
+        }
+        sendHeaders(stored.mimeType || mime);
+        res.send(stored.buffer);
+        return;
+      }
+
+      res.status(404).json({ error: 'Brand asset not found.' });
     } catch {
       res.status(404).json({ error: 'Brand asset not found.' });
     }
+  });
+
+  app.get('/favicon.ico', (_req, res) => {
+    const website = vault.getWebsiteSettings();
+    const effectiveFavicon = resolveEffectiveFaviconUrl(website.logoUrl, website.faviconUrl);
+
+    if (/^https?:\/\//i.test(effectiveFavicon)) {
+      res.redirect(302, effectiveFavicon);
+      return;
+    }
+
+    if (effectiveFavicon.startsWith('data:image/')) {
+      const match =
+        /^data:(image\/(?:png|jpeg|jpg|webp|gif|svg\+xml|x-icon|vnd\.microsoft\.icon))(?:;charset=utf-8)?(;base64)?,([\s\S]+)$/i.exec(
+          effectiveFavicon
+        );
+      if (match) {
+        const mime = match[1].toLowerCase();
+        const buf = match[2]
+          ? Buffer.from(match[3], 'base64')
+          : Buffer.from(decodeURIComponent(match[3]), 'utf8');
+        res.setHeader('Content-Type', mime === 'image/svg+xml' ? 'image/svg+xml; charset=utf-8' : mime);
+        if (mime === 'image/svg+xml') {
+          res.setHeader(
+            'Content-Security-Policy',
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+          );
+        }
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.send(buf);
+        return;
+      }
+    }
+
+    const brandAssetPrefix = '/api/public/brand-asset/';
+    if (effectiveFavicon.startsWith(brandAssetPrefix)) {
+      const key = effectiveFavicon.slice(brandAssetPrefix.length).split(/[?#]/)[0];
+      if (/^brand_[a-f0-9-]+\.(png|jpg|jpeg|webp|gif|svg|ico)$/i.test(key)) {
+        const mime = inferFaviconMimeType(key);
+        const fullPath = localStorageVault.resolveSafePath(key);
+        if (fs.existsSync(fullPath)) {
+          res.setHeader('Content-Type', mime === 'image/svg+xml' ? 'image/svg+xml; charset=utf-8' : mime);
+          if (mime === 'image/svg+xml') {
+            res.setHeader(
+              'Content-Security-Policy',
+              "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+            );
+          }
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Cache-Control', 'public, max-age=300');
+          fs.createReadStream(fullPath).pipe(res);
+          return;
+        }
+        const stored = vault.getBrandAsset(key);
+        if (stored) {
+          res.setHeader(
+            'Content-Type',
+            stored.mimeType === 'image/svg+xml' ? 'image/svg+xml; charset=utf-8' : stored.mimeType || mime
+          );
+          if (stored.mimeType === 'image/svg+xml') {
+            res.setHeader(
+              'Content-Security-Policy',
+              "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+            );
+          }
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Cache-Control', 'public, max-age=300');
+          res.send(stored.buffer);
+          return;
+        }
+      }
+    }
+
+    const publicDir = path.resolve(process.cwd(), 'public');
+    const relPath = (effectiveFavicon.startsWith('/') ? effectiveFavicon : '/assets/linkearn-icon.png').replace(
+      /^\/+/,
+      ''
+    );
+    const resolvedPublicFile = path.resolve(publicDir, relPath);
+    const defaultIconFile = path.resolve(publicDir, 'assets/linkearn-icon.png');
+    const targetFile =
+      resolvedPublicFile.startsWith(publicDir + path.sep) && fs.existsSync(resolvedPublicFile)
+        ? resolvedPublicFile
+        : defaultIconFile;
+
+    if (fs.existsSync(targetFile)) {
+      const targetMime = inferFaviconMimeType(targetFile);
+      res.setHeader('Content-Type', targetMime === 'image/svg+xml' ? 'image/svg+xml; charset=utf-8' : targetMime);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      fs.createReadStream(targetFile).pipe(res);
+      return;
+    }
+
+    res.status(404).end();
   });
 
   app.get('/api/public/adsense', (_req, res) => {
@@ -2729,7 +2870,11 @@ async function startServer() {
     }
 
     const origin = resolvePublicOrigin(req);
-    const redirectUri = `${origin}/api/auth/google/callback`;
+    const { redirectUri } = resolveEffectiveGoogleRedirectUri({
+      customRedirectUri: creds.redirectUri,
+      envRedirectUri: process.env.GOOGLE_OAUTH_REDIRECT_URI,
+      requestOrigin: origin,
+    });
     const referralCode =
       typeof req.query.referralCode === 'string'
         ? req.query.referralCode.trim().toUpperCase().slice(0, 24)
@@ -2757,6 +2902,7 @@ async function startServer() {
     res.json({
       ok: true,
       url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+      redirectUri,
     });
   });
 
@@ -2829,6 +2975,14 @@ async function startServer() {
     }
 
     try {
+      const effectiveCallbackRedirectUri =
+        verifiedState.redirectUri ||
+        resolveEffectiveGoogleRedirectUri({
+          customRedirectUri: creds.redirectUri,
+          envRedirectUri: process.env.GOOGLE_OAUTH_REDIRECT_URI,
+          requestOrigin: fallbackOrigin,
+        }).redirectUri;
+
       const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -2836,7 +2990,7 @@ async function startServer() {
           code,
           client_id: creds.clientId,
           client_secret: creds.clientSecret,
-          redirect_uri: verifiedState.redirectUri,
+          redirect_uri: effectiveCallbackRedirectUri,
           grant_type: 'authorization_code',
         }),
       });
@@ -2980,20 +3134,25 @@ async function startServer() {
   });
 
   app.get('/api/admin/google-oauth', requireAdminAccess, requirePermission('integrations:read'), (_req, res) => {
+    const envUriCheck = validateGoogleOAuthRedirectUri(process.env.GOOGLE_OAUTH_REDIRECT_URI);
     res.json({
       ok: true,
-      googleOAuth: vault.getGoogleAuthAdminView(),
+      googleOAuth: {
+        ...vault.getGoogleAuthAdminView(),
+        envRedirectUri: envUriCheck.valid ? envUriCheck.normalized : '',
+      },
     });
   });
 
   app.put('/api/admin/google-oauth', requireAdminAccess, requirePermission('integrations:write'), (req: AuthRequest, res) => {
     const actor = getActorIdentity(req);
-    const { enabled, clientId, clientSecret } = req.body || {};
+    const { enabled, clientId, clientSecret, redirectUri } = req.body || {};
     const result = vault.updateGoogleAuthSettings(
       {
         enabled: Boolean(enabled),
         clientId: String(clientId || ''),
         clientSecret: typeof clientSecret === 'string' ? clientSecret : undefined,
+        redirectUri: typeof redirectUri === 'string' ? redirectUri : undefined,
       },
       actor.uid,
       actor.email
@@ -3002,9 +3161,13 @@ async function startServer() {
       res.status(400).json({ error: result.error || 'Invalid Google OAuth settings.' });
       return;
     }
+    const envUriCheck = validateGoogleOAuthRedirectUri(process.env.GOOGLE_OAUTH_REDIRECT_URI);
     res.json({
       ok: true,
-      googleOAuth: result.view,
+      googleOAuth: {
+        ...result.view,
+        envRedirectUri: envUriCheck.valid ? envUriCheck.normalized : '',
+      },
       publicGoogleAuth: vault.getPublicGoogleAuthConfig(),
     });
   });
@@ -3714,7 +3877,15 @@ async function startServer() {
     const body = req.body || {};
     if (body.logoUrl !== undefined && !isValidBrandLogoUrl(String(body.logoUrl))) {
       res.status(400).json({
-        error: 'Logo URL must be a valid https://, http://, or site-relative /path image URL (or blank).',
+        error:
+          'Logo URL must be a valid https://, http://, site-relative /path, or safe data:image/... URL (or blank).',
+      });
+      return;
+    }
+    if (body.faviconUrl !== undefined && !isValidBrandLogoUrl(String(body.faviconUrl))) {
+      res.status(400).json({
+        error:
+          'Favicon URL must be a valid https://, http://, site-relative /path, or safe data:image/... URL (or blank).',
       });
       return;
     }
@@ -3781,14 +3952,14 @@ async function startServer() {
 
       const uploaded = req.file;
       if (!uploaded) {
-        res.status(400).json({ error: 'No image uploaded. Select a PNG, JPG, WEBP, or GIF image.' });
+        res.status(400).json({ error: 'No image uploaded. Select a PNG, SVG, WEBP, ICO, JPG, or GIF image.' });
         return;
       }
 
       const ext = getExtension(uploaded.originalname);
-      const allowedExts = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
+      const allowedExts = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'ico']);
       if (!allowedExts.has(ext)) {
-        res.status(400).json({ error: 'Only PNG, JPG, WEBP, or GIF images are allowed (SVG is disabled for security).' });
+        res.status(400).json({ error: 'Only PNG, SVG, WEBP, ICO, JPG, or GIF images are allowed.' });
         return;
       }
 
@@ -3798,19 +3969,39 @@ async function startServer() {
       }
 
       const bytes = new Uint8Array(uploaded.buffer);
-      if (hasExecutableMagicBytes(bytes) || !verifyMagicSignature(ext, bytes)) {
-        res.status(400).json({ error: 'Image failed magic-byte signature validation.' });
+      if (hasExecutableMagicBytes(bytes)) {
+        res.status(400).json({ error: 'Uploaded image failed security validation.' });
         return;
       }
 
+      let finalBuffer: Buffer;
+      if (ext === 'svg') {
+        const svgResult = sanitizeBrandSvg(uploaded.buffer.toString('utf8'));
+        if (!svgResult.ok || !svgResult.sanitized) {
+          res.status(400).json({ error: svgResult.error || 'SVG image failed security sanitization.' });
+          return;
+        }
+        finalBuffer = Buffer.from(svgResult.sanitized, 'utf8');
+      } else {
+        if (!verifyMagicSignature(ext, bytes)) {
+          res.status(400).json({ error: 'Image failed magic-byte signature validation.' });
+          return;
+        }
+        finalBuffer = uploaded.buffer;
+      }
+
+      const mime = BRAND_ASSET_MIME_MAP[ext] || 'image/png';
       const key = `brand_${crypto.randomUUID()}.${ext}`;
       const fullPath = localStorageVault.resolveSafePath(key);
-      fs.writeFileSync(fullPath, uploaded.buffer, { mode: 0o600 });
+      fs.writeFileSync(fullPath, finalBuffer, { mode: 0o600 });
+      vault.saveBrandAsset(key, mime, finalBuffer);
 
       const assetUrl = `/api/public/brand-asset/${key}`;
       const kind = String(req.body?.kind || 'asset');
       if (kind === 'logo' && hasAdminPermission(role, 'website:write')) {
         vault.updateWebsiteSettings({ logoUrl: assetUrl }, actor.uid, actor.email);
+      } else if (kind === 'favicon' && hasAdminPermission(role, 'website:write')) {
+        vault.updateWebsiteSettings({ faviconUrl: assetUrl }, actor.uid, actor.email);
       }
       vault.appendAuditLog({
         actorId: actor.uid,
@@ -3820,7 +4011,17 @@ async function startServer() {
         targetId: key,
         summary: `Uploaded ${kind} image (${key})`,
       });
-      res.status(201).json({ ok: true, url: assetUrl, key });
+      const portableDataUrl =
+        finalBuffer.length <= 256 * 1024
+          ? `data:${mime};base64,${finalBuffer.toString('base64')}`
+          : undefined;
+      res.status(201).json({
+        ok: true,
+        url: assetUrl,
+        key,
+        mimeType: mime,
+        portableDataUrl,
+      });
     }
   );
 
@@ -3996,7 +4197,17 @@ async function startServer() {
         return;
       }
       const rawHtml = fs.readFileSync(indexPath, 'utf8');
-      const renderedHtml = applyAdSenseScriptToHtml(rawHtml, vault.getPublicAdSenseConfig());
+      const forwardedProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+        .split(',')[0]
+        .trim();
+      const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0]
+        .trim();
+      const requestOrigin =
+        process.env.APP_URL?.trim() ||
+        (forwardedHost ? `${forwardedProto}://${forwardedHost}` : undefined);
+      const brandedHtml = applyBrandHeadToHtml(rawHtml, vault.getWebsiteSettings(), requestOrigin);
+      const renderedHtml = applyAdSenseScriptToHtml(brandedHtml, vault.getPublicAdSenseConfig());
       res.type('html').send(renderedHtml);
     });
   }

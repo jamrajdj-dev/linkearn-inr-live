@@ -239,6 +239,8 @@ export interface GoogleOAuthAdminView {
   enabled: boolean;
   configured: boolean;
   clientId: string;
+  redirectUri?: string;
+  envRedirectUri?: string;
   hasClientSecret: boolean;
   maskedClientSecret?: string;
   updatedAt?: string;
@@ -290,6 +292,7 @@ export interface AdminSettings {
   heroSubtitle?: string;
   dailyEarningHighlight?: string;
   logoUrl?: string;
+  faviconUrl?: string;
   currency: SiteCurrency;
   defaultRedirectSeconds: number;
   redirectStepsCount?: number;

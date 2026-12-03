@@ -117,11 +117,12 @@ test('No-code Google OAuth config encrypts secret, toggles public mode, and sign
     assert.equal(initialPub.mode, 'firebase_fallback');
     assert.equal(initialPub.enabled, true);
 
-    // Save custom Client ID + Client Secret
+    // Save custom Client ID + Client Secret + Custom Redirect URI
     const saved = store.updateGoogleAuthSettings(
       {
         clientId: '123456-test.apps.googleusercontent.com',
         clientSecret: 'GOCSPX-super-secret-value-9988',
+        redirectUri: 'https://linkearn-inr-live.onrender.com/api/auth/google/callback',
         enabled: true,
       },
       admin.id,
@@ -129,6 +130,10 @@ test('No-code Google OAuth config encrypts secret, toggles public mode, and sign
     );
     assert.equal(saved.ok, true);
     assert.equal(saved.view?.hasClientSecret, true);
+    assert.equal(
+      saved.view?.redirectUri,
+      'https://linkearn-inr-live.onrender.com/api/auth/google/callback'
+    );
     assert.notEqual(saved.view?.maskedClientSecret, 'GOCSPX-super-secret-value-9988');
 
     const activePub = store.getPublicGoogleAuthConfig();
@@ -136,16 +141,73 @@ test('No-code Google OAuth config encrypts secret, toggles public mode, and sign
     const creds = store.getGoogleAuthCredentials();
     assert.equal(creds?.clientId, '123456-test.apps.googleusercontent.com');
     assert.equal(creds?.clientSecret, 'GOCSPX-super-secret-value-9988');
+    assert.equal(
+      creds?.redirectUri,
+      'https://linkearn-inr-live.onrender.com/api/auth/google/callback'
+    );
 
-    // Updating only enabled toggle preserves encrypted secret
+    // Reject invalid redirect URIs
+    const badUri = store.updateGoogleAuthSettings(
+      {
+        clientId: '123456-test.apps.googleusercontent.com',
+        redirectUri: 'javascript:alert(1)',
+        enabled: true,
+      },
+      admin.id,
+      admin.email
+    );
+    assert.equal(badUri.ok, false);
+    assert.ok(badUri.error);
+
+    // Updating only enabled toggle (without redirectUri) preserves encrypted secret AND custom redirectUri
     const toggledOff = store.updateGoogleAuthSettings(
       { clientId: '123456-test.apps.googleusercontent.com', enabled: false },
       admin.id,
       admin.email
     );
     assert.equal(toggledOff.view?.hasClientSecret, true);
+    assert.equal(
+      toggledOff.view?.redirectUri,
+      'https://linkearn-inr-live.onrender.com/api/auth/google/callback'
+    );
     assert.equal(store.getPublicGoogleAuthConfig().mode, 'disabled');
     assert.equal(store.getPublicGoogleAuthConfig().enabled, false);
+
+    // Clearing redirectUri to empty string reverts cleanly to automatic default fallback
+    const resetUri = store.updateGoogleAuthSettings(
+      {
+        clientId: '123456-test.apps.googleusercontent.com',
+        redirectUri: '',
+        enabled: true,
+      },
+      admin.id,
+      admin.email
+    );
+    assert.equal(resetUri.ok, true);
+    assert.equal(resetUri.view?.redirectUri, '');
+    assert.equal(store.getGoogleAuthCredentials()?.redirectUri, '');
+
+    // Re-save custom redirectUri and verify persistence across VaultStore reload
+    const resaved = store.updateGoogleAuthSettings(
+      {
+        clientId: '123456-test.apps.googleusercontent.com',
+        redirectUri: 'https://custom-auth.linkearn.in/api/auth/google/callback',
+        enabled: true,
+      },
+      admin.id,
+      admin.email
+    );
+    assert.equal(resaved.ok, true);
+
+    const reloadedStore = new VaultStore(store.vaultDir);
+    assert.equal(
+      reloadedStore.getGoogleAuthAdminView().redirectUri,
+      'https://custom-auth.linkearn.in/api/auth/google/callback'
+    );
+    assert.equal(
+      reloadedStore.getGoogleAuthCredentials()?.redirectUri,
+      'https://custom-auth.linkearn.in/api/auth/google/callback'
+    );
 
     // OAuth sign-in creates a publisher account and detects authorized Google admin emails
     const userAuth = store.authenticateOrSyncGoogleOAuthUser({
@@ -175,7 +237,8 @@ test('No-code Google OAuth config encrypts secret, toggles public mode, and sign
     // Once configured by Admin, env seeding must NOT overwrite admin changes
     const reseedBlocked = store.seedGoogleAuthIfUnconfigured(
       'other-client.apps.googleusercontent.com',
-      'GOCSPX-other-secret-value'
+      'GOCSPX-other-secret-value',
+      'https://env-override.example.com/api/auth/google/callback'
     );
     assert.equal(reseedBlocked, false);
     assert.equal(store.getGoogleAuthCredentials()?.clientId, '123456-test.apps.googleusercontent.com');
@@ -506,3 +569,63 @@ test('Daily Withdrawal Limit defaults to ₹5,000.00, allows multiple requests u
     cleanup();
   }
 });
+
+test('Brand logo and favicon assets persist inside VaultStore across restarts and respect env seed vs admin override', () => {
+  const { store, cleanup } = createTempVault();
+  try {
+    const svgLogo = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 24"><rect width="20" height="20" rx="4" fill="#8a2be2"/></svg>',
+      'utf8'
+    );
+    const svgFavicon = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" fill="#3977ff"/></svg>',
+      'utf8'
+    );
+    const logoKey = 'brand_11111111-1111-4111-8111-111111111111.svg';
+    const faviconKey = 'brand_22222222-2222-4222-8222-222222222222.svg';
+    store.saveBrandAsset(logoKey, 'image/svg+xml', svgLogo);
+    store.updateWebsiteSettings(
+      { logoUrl: `/api/public/brand-asset/${logoKey}` },
+      'adm_brand',
+      'admin@linkearn.in'
+    );
+    store.saveBrandAsset(faviconKey, 'image/svg+xml', svgFavicon);
+    store.updateWebsiteSettings(
+      { faviconUrl: `/api/public/brand-asset/${faviconKey}` },
+      'adm_brand',
+      'admin@linkearn.in'
+    );
+
+    const reloaded = new VaultStore(store.vaultDir);
+    assert.equal(reloaded.getWebsiteSettings().logoUrl, `/api/public/brand-asset/${logoKey}`);
+    assert.equal(reloaded.getWebsiteSettings().faviconUrl, `/api/public/brand-asset/${faviconKey}`);
+    const retrievedLogo = reloaded.getBrandAsset(logoKey);
+    const retrievedFavicon = reloaded.getBrandAsset(faviconKey);
+    assert.ok(retrievedLogo);
+    assert.ok(retrievedFavicon);
+    assert.equal(retrievedLogo?.mimeType, 'image/svg+xml');
+    assert.equal(retrievedLogo?.buffer.toString('utf8'), svgLogo.toString('utf8'));
+    assert.equal(retrievedFavicon?.buffer.toString('utf8'), svgFavicon.toString('utf8'));
+
+    // Env seed must not clobber explicit admin overrides
+    const blockedLogoSeed = reloaded.seedBrandLogoIfDefault('https://cdn.example.com/override.webp');
+    const blockedFaviconSeed = reloaded.seedBrandFaviconIfDefault('https://cdn.example.com/override.ico');
+    assert.equal(blockedLogoSeed, false);
+    assert.equal(blockedFaviconSeed, false);
+    assert.equal(reloaded.getWebsiteSettings().logoUrl, `/api/public/brand-asset/${logoKey}`);
+    assert.equal(reloaded.getWebsiteSettings().faviconUrl, `/api/public/brand-asset/${faviconKey}`);
+
+    // Resetting to empty allows env seed on fresh startup
+    reloaded.updateWebsiteSettings({ logoUrl: '', faviconUrl: '' }, 'adm_brand', 'admin@linkearn.in');
+    const appliedLogoSeed = reloaded.seedBrandLogoIfDefault('https://cdn.example.com/redeploy-logo.png');
+    const appliedFaviconSeed = reloaded.seedBrandFaviconIfDefault('https://cdn.example.com/redeploy-icon.png');
+    assert.equal(appliedLogoSeed, true);
+    assert.equal(appliedFaviconSeed, true);
+    assert.equal(reloaded.getWebsiteSettings().logoUrl, 'https://cdn.example.com/redeploy-logo.png');
+    assert.equal(reloaded.getWebsiteSettings().faviconUrl, 'https://cdn.example.com/redeploy-icon.png');
+  } finally {
+    cleanup();
+  }
+});
+
+

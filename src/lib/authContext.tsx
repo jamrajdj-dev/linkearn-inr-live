@@ -11,7 +11,13 @@ import {
 } from 'firebase/auth';
 import { auth } from './firebase';
 import { mapGooglePopupError, SafePopupRedirectResolver } from './safePopupResolver';
-import { DEFAULT_BRAND_LOGO_URL } from '../components/BrandLogo';
+import {
+  DEFAULT_BRAND_ICON_URL,
+  DEFAULT_BRAND_LOGO_URL,
+  inferFaviconMimeType,
+  resolveEffectiveFaviconUrl,
+  resolveEffectiveLogoUrl,
+} from '../components/BrandLogo';
 import {
   apiFetch,
   clearInMemorySessionTokens,
@@ -45,6 +51,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
     'Create protected short links, upload shareable files, and track verified clicks & downloads with instant INR payouts.',
   dailyEarningHighlight: 'Up to ₹3,000/day',
   logoUrl: DEFAULT_BRAND_LOGO_URL,
+  faviconUrl: DEFAULT_BRAND_ICON_URL,
   currency: 'INR',
   defaultRedirectSeconds: 10,
   redirectStepsCount: 8,
@@ -282,29 +289,112 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const effectiveLogo = (settings.logoUrl || DEFAULT_BRAND_LOGO_URL).trim();
-    const isDefaultLogo = effectiveLogo === DEFAULT_BRAND_LOGO_URL;
-    if (effectiveLogo) {
-      let iconEl = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-      if (!iconEl) {
-        iconEl = document.createElement('link');
-        iconEl.rel = 'icon';
-        document.head.appendChild(iconEl);
-      }
-      iconEl.href = isDefaultLogo ? '/assets/linkearn-icon.png' : effectiveLogo;
-      iconEl.type = isDefaultLogo ? 'image/png' : iconEl.type || 'image/png';
+    const effectiveLogo = resolveEffectiveLogoUrl(settings.logoUrl);
+    const iconHref = resolveEffectiveFaviconUrl(settings.logoUrl, settings.faviconUrl);
+    const faviconMime = inferFaviconMimeType(iconHref);
+    const siteName = (settings.siteName || 'LinkEarn').trim() || 'LinkEarn';
+    const title =
+      (settings.seoTitle || '').trim() ||
+      `${siteName} — URL Shortener & Publisher Rewards Platform`;
+    const description =
+      (settings.seoDescription || '').trim() ||
+      'Shorten links, host verified files, analyze audience traffic, and earn INR payouts via UPI and Bank Transfer.';
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const toAbsoluteUrl = (val: string) => {
+      if (!val) return '';
+      if (/^https?:\/\//i.test(val) || val.startsWith('data:')) return val;
+      if (origin && val.startsWith('/')) return `${origin}${val}`;
+      return val;
+    };
 
-      const ogImg = document.querySelector<HTMLMetaElement>('meta[property="og:image"]');
-      if (ogImg) ogImg.content = effectiveLogo;
+    const upsertHeadLink = (selector: string, rel: string, sizes?: string, includeType = true) => {
+      let el = document.querySelector<HTMLLinkElement>(selector);
+      if (!el) {
+        el = document.createElement('link');
+        el.rel = rel;
+        if (sizes) el.setAttribute('sizes', sizes);
+        document.head.appendChild(el);
+      }
+      el.href = iconHref;
+      if (includeType) {
+        el.type = faviconMime;
+      } else {
+        el.removeAttribute('type');
+      }
+    };
+
+    const upsertHeadMeta = (attr: 'name' | 'property', key: string, content: string) => {
+      let el = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.content = content;
+    };
+
+    if (iconHref) {
+      upsertHeadLink('link[rel="icon"]:not([sizes])', 'icon', undefined, true);
+      upsertHeadLink('link[rel="icon"][sizes="48x48"]', 'icon', '48x48', true);
+      upsertHeadLink('link[rel="shortcut icon"]', 'shortcut icon', undefined, true);
+      upsertHeadLink('link[rel="apple-touch-icon"]', 'apple-touch-icon', undefined, false);
     }
-    if (settings.seoTitle) {
-      document.title = settings.seoTitle;
+
+    document.title = title;
+    upsertHeadMeta('name', 'description', description);
+    upsertHeadMeta('property', 'og:site_name', siteName);
+    upsertHeadMeta('property', 'og:title', title);
+    upsertHeadMeta('property', 'og:description', description);
+    upsertHeadMeta('property', 'og:image', toAbsoluteUrl(effectiveLogo));
+    upsertHeadMeta('name', 'twitter:title', title);
+    upsertHeadMeta('name', 'twitter:description', description);
+    upsertHeadMeta('name', 'twitter:image', toAbsoluteUrl(effectiveLogo));
+
+    const ldScript = document.getElementById('linkearn-ld-json');
+    if (ldScript) {
+      const structured = {
+        '@context': 'https://schema.org',
+        '@graph': [
+          {
+            '@type': 'Organization',
+            name: siteName,
+            url: origin || '/',
+            logo: {
+              '@type': 'ImageObject',
+              url: toAbsoluteUrl(iconHref || effectiveLogo),
+            },
+            image: toAbsoluteUrl(effectiveLogo),
+          },
+          {
+            '@type': 'WebSite',
+            name: siteName,
+            url: origin || '/',
+            description,
+          },
+          {
+            '@type': 'WebApplication',
+            name: title,
+            applicationCategory: 'BusinessApplication',
+            operatingSystem: 'All',
+            description,
+            image: toAbsoluteUrl(effectiveLogo),
+            offers: {
+              '@type': 'Offer',
+              price: '0',
+              priceCurrency: 'INR',
+            },
+          },
+        ],
+      };
+      ldScript.textContent = JSON.stringify(structured);
     }
-    if (settings.seoDescription) {
-      const descMeta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
-      if (descMeta) descMeta.content = settings.seoDescription;
-    }
-  }, [settings.logoUrl, settings.seoTitle, settings.seoDescription]);
+  }, [
+    settings.logoUrl,
+    settings.faviconUrl,
+    settings.siteName,
+    settings.seoTitle,
+    settings.seoDescription,
+  ]);
 
   const clearAdminRedirect = useCallback(() => {
     setInMemoryAdminToken(null);

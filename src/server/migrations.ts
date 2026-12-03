@@ -333,6 +333,7 @@ const MIGRATIONS: MigrationStep[] = [
           enabled: false,
           configured: false,
           clientId: '',
+          redirectUri: '',
         };
       }
       if (!Array.isArray(state.userNotifications)) {

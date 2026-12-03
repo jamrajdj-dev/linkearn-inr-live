@@ -68,6 +68,8 @@ import {
   validateWithdrawalBounds,
   type UpiProviderApp,
 } from '../lib/core/accountValidators.ts';
+import { validateGoogleOAuthRedirectUri } from '../lib/core/googleOAuthConfig.ts';
+import { isValidBrandLogoUrl } from '../lib/core/brandLogoValidator.ts';
 import {
   CURRENT_VAULT_SCHEMA_VERSION,
   runVaultMigrations,
@@ -85,20 +87,17 @@ import {
 } from './cryptoVault.ts';
 
 export const DEFAULT_BRAND_LOGO_URL = '/assets/linkearn-logo.png';
+export const DEFAULT_BRAND_ICON_URL = '/assets/linkearn-icon.png';
 
 export const DEFAULT_AUTHORIZED_GOOGLE_ADMIN_EMAIL = 'avijit86259779@gmail.com';
 
-export function isValidBrandLogoUrl(raw: string): boolean {
-  const clean = String(raw || '').trim();
-  if (!clean) return true;
-  if (clean.length > 500) return false;
-  if (clean.startsWith('/') && !clean.startsWith('//')) return true;
-  try {
-    const parsed = new URL(clean);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
+export { isValidBrandLogoUrl };
+
+export interface StoredBrandAsset {
+  key: string;
+  mimeType: string;
+  dataBase64: string;
+  updatedAt: string;
 }
 
 export interface StoredAdminAccount {
@@ -180,6 +179,7 @@ export interface ServerWebsiteSettings {
   heroSubtitle: string;
   dailyEarningHighlight: string;
   logoUrl: string;
+  faviconUrl: string;
   currency: SiteCurrency;
   defaultRedirectSeconds: number;
   redirectStepsCount: number;
@@ -411,6 +411,7 @@ export interface StoredGoogleAuthSettings {
   enabled: boolean;
   configured: boolean;
   clientId: string;
+  redirectUri?: string;
   clientSecretEnc?: string;
   maskedClientSecret?: string;
   updatedAt?: string;
@@ -458,6 +459,7 @@ export interface VaultDatabaseState {
   adSettings: AdPlatformSettings;
   adsenseConfig: AdSenseConfig;
   googleAuthSettings: StoredGoogleAuthSettings;
+  brandAssets?: Record<string, StoredBrandAsset>;
 }
 
 const ADSENSE_PLACEMENT_KEYS: AdSensePlacementKey[] = [
@@ -614,6 +616,7 @@ function createInitialState(): VaultDatabaseState {
         'Create protected short links, upload shareable files, and track verified clicks & downloads with instant INR payouts.',
       dailyEarningHighlight: 'Up to ₹3,000/day',
       logoUrl: DEFAULT_BRAND_LOGO_URL,
+      faviconUrl: DEFAULT_BRAND_ICON_URL,
       currency: 'INR',
       defaultRedirectSeconds: 10,
       redirectStepsCount: 8,
@@ -685,7 +688,9 @@ function createInitialState(): VaultDatabaseState {
       enabled: false,
       configured: false,
       clientId: '',
+      redirectUri: '',
     },
+    brandAssets: {},
   };
   runVaultMigrations(initial);
   return initial;
@@ -717,7 +722,14 @@ export class VaultStore {
         ...base,
         ...parsed,
         storageSettings: { ...base.storageSettings, ...(parsed.storageSettings || {}) },
-        websiteSettings: { ...base.websiteSettings, ...(parsed.websiteSettings || {}) },
+        websiteSettings: {
+          ...base.websiteSettings,
+          ...(parsed.websiteSettings || {}),
+          faviconUrl:
+            typeof parsed.websiteSettings?.faviconUrl === 'string'
+              ? parsed.websiteSettings.faviconUrl
+              : DEFAULT_BRAND_ICON_URL,
+        },
         emailSettings: {
           ...base.emailSettings,
           ...(parsed.emailSettings || {}),
@@ -751,6 +763,10 @@ export class VaultStore {
           enabled: Boolean(parsed.googleAuthSettings?.enabled),
           configured: Boolean(parsed.googleAuthSettings?.configured),
           clientId: String(parsed.googleAuthSettings?.clientId || ''),
+          redirectUri:
+            typeof parsed.googleAuthSettings?.redirectUri === 'string'
+              ? parsed.googleAuthSettings.redirectUri
+              : '',
           clientSecretEnc: parsed.googleAuthSettings?.clientSecretEnc,
           maskedClientSecret: parsed.googleAuthSettings?.maskedClientSecret,
           updatedAt: parsed.googleAuthSettings?.updatedAt,
@@ -760,6 +776,10 @@ export class VaultStore {
           parsed.authorizedGoogleAdminEmails.length > 0
             ? parsed.authorizedGoogleAdminEmails
             : [DEFAULT_AUTHORIZED_GOOGLE_ADMIN_EMAIL],
+        brandAssets:
+          parsed.brandAssets && typeof parsed.brandAssets === 'object' && !Array.isArray(parsed.brandAssets)
+            ? parsed.brandAssets
+            : {},
       };
       const migResult = runVaultMigrations(merged);
       if (migResult.changed) {
@@ -2125,6 +2145,9 @@ export class VaultStore {
     if (typeof sanitized.logoUrl === 'string') {
       sanitized.logoUrl = sanitized.logoUrl.trim();
     }
+    if (typeof sanitized.faviconUrl === 'string') {
+      sanitized.faviconUrl = sanitized.faviconUrl.trim();
+    }
     sanitized.currency = 'INR';
     if (sanitized.redirectStepsCount !== undefined) {
       const steps = Number(sanitized.redirectStepsCount);
@@ -2190,6 +2213,80 @@ export class VaultStore {
       summary: 'Updated global website, branding, homepage copy, countdown, and SEO settings',
     });
     return this.getWebsiteSettings();
+  }
+
+  saveBrandAsset(key: string, mimeType: string, buffer: Buffer): StoredBrandAsset {
+    if (!this.state.brandAssets || typeof this.state.brandAssets !== 'object') {
+      this.state.brandAssets = {};
+    }
+    const entry: StoredBrandAsset = {
+      key,
+      mimeType,
+      dataBase64: buffer.toString('base64'),
+      updatedAt: new Date().toISOString(),
+    };
+    this.state.brandAssets[key] = entry;
+
+    const entries = Object.values(this.state.brandAssets);
+    if (entries.length > 20) {
+      const activeLogoUrl = String(this.state.websiteSettings.logoUrl || '');
+      const activeFaviconUrl = String(this.state.websiteSettings.faviconUrl || '');
+      entries
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(20)
+        .forEach((stale) => {
+          if (!activeLogoUrl.includes(stale.key) && !activeFaviconUrl.includes(stale.key)) {
+            delete this.state.brandAssets![stale.key];
+          }
+        });
+    }
+
+    this.persist();
+    return entry;
+  }
+
+  getBrandAsset(key: string): { mimeType: string; buffer: Buffer; updatedAt: string } | null {
+    const rec = this.state.brandAssets?.[key];
+    if (!rec || !rec.dataBase64) return null;
+    try {
+      return {
+        mimeType: rec.mimeType || 'image/png',
+        buffer: Buffer.from(rec.dataBase64, 'base64'),
+        updatedAt: rec.updatedAt,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  seedBrandLogoIfDefault(envLogoUrl?: string): boolean {
+    const clean = String(envLogoUrl || '').trim();
+    if (!clean || !isValidBrandLogoUrl(clean)) {
+      return false;
+    }
+    const currentLogo = String(this.state.websiteSettings.logoUrl || '').trim();
+    const isUsingDefault = !currentLogo || currentLogo === DEFAULT_BRAND_LOGO_URL;
+    if (!isUsingDefault || currentLogo === clean) {
+      return false;
+    }
+    this.state.websiteSettings.logoUrl = clean;
+    this.persist();
+    return true;
+  }
+
+  seedBrandFaviconIfDefault(envFaviconUrl?: string): boolean {
+    const clean = String(envFaviconUrl || '').trim();
+    if (!clean || !isValidBrandLogoUrl(clean)) {
+      return false;
+    }
+    const currentFavicon = String(this.state.websiteSettings.faviconUrl || '').trim();
+    const isUsingDefault = !currentFavicon || currentFavicon === DEFAULT_BRAND_ICON_URL;
+    if (!isUsingDefault || currentFavicon === clean) {
+      return false;
+    }
+    this.state.websiteSettings.faviconUrl = clean;
+    this.persist();
+    return true;
   }
 
   // ==========================================
@@ -2348,12 +2445,14 @@ export class VaultStore {
       enabled: false,
       configured: false,
       clientId: '',
+      redirectUri: '',
     };
     const hasSecret = Boolean(g.clientSecretEnc);
     return {
       enabled: Boolean(g.enabled),
       configured: Boolean(g.configured),
       clientId: g.clientId || '',
+      redirectUri: typeof g.redirectUri === 'string' ? g.redirectUri : '',
       hasClientSecret: hasSecret,
       maskedClientSecret: hasSecret ? g.maskedClientSecret || '••••••••' : undefined,
       updatedAt: g.updatedAt,
@@ -2365,6 +2464,7 @@ export class VaultStore {
     configured: boolean;
     clientId: string;
     clientSecret: string;
+    redirectUri: string;
   } | null {
     const g = this.state.googleAuthSettings;
     if (!g || !g.configured) return null;
@@ -2378,6 +2478,7 @@ export class VaultStore {
         configured: Boolean(g.configured),
         clientId,
         clientSecret,
+        redirectUri: typeof g.redirectUri === 'string' ? g.redirectUri.trim() : '',
       };
     } catch {
       return null;
@@ -2401,6 +2502,7 @@ export class VaultStore {
       enabled: boolean;
       clientId: string;
       clientSecret?: string;
+      redirectUri?: string;
     },
     actorId: string,
     actorEmail: string
@@ -2409,6 +2511,21 @@ export class VaultStore {
     const newSecret = typeof params.clientSecret === 'string' ? params.clientSecret.trim() : '';
     const existingEnc = this.state.googleAuthSettings?.clientSecretEnc;
     const existingMasked = this.state.googleAuthSettings?.maskedClientSecret;
+
+    let nextRedirectUri =
+      typeof this.state.googleAuthSettings?.redirectUri === 'string'
+        ? this.state.googleAuthSettings.redirectUri.trim()
+        : '';
+    if (params.redirectUri !== undefined) {
+      const uriCheck = validateGoogleOAuthRedirectUri(params.redirectUri);
+      if (!uriCheck.valid) {
+        return {
+          ok: false,
+          error: uriCheck.error || 'Invalid Google OAuth Authorized Redirect URI.',
+        };
+      }
+      nextRedirectUri = uriCheck.normalized;
+    }
 
     if (params.enabled) {
       if (!cleanClientId || !cleanClientId.includes('.apps.googleusercontent.com')) {
@@ -2440,6 +2557,7 @@ export class VaultStore {
       enabled: Boolean(params.enabled),
       configured: true,
       clientId: cleanClientId,
+      redirectUri: nextRedirectUri,
       clientSecretEnc,
       maskedClientSecret,
       updatedAt: new Date().toISOString(),
@@ -2451,13 +2569,17 @@ export class VaultStore {
       action: 'google_oauth_settings_updated',
       targetType: 'settings',
       targetId: 'google_oauth',
-      summary: `Updated no-code Google OAuth settings (enabled=${Boolean(params.enabled)}, clientId=${cleanClientId ? cleanClientId.slice(0, 16) + '...' : 'unset'})`,
+      summary: `Updated no-code Google OAuth settings (enabled=${Boolean(params.enabled)}, clientId=${cleanClientId ? cleanClientId.slice(0, 16) + '...' : 'unset'}, redirectUri=${nextRedirectUri ? 'custom' : 'auto_default'})`,
     });
 
     return { ok: true, view: this.getGoogleAuthAdminView() };
   }
 
-  seedGoogleAuthIfUnconfigured(clientId?: string, clientSecret?: string): boolean {
+  seedGoogleAuthIfUnconfigured(
+    clientId?: string,
+    clientSecret?: string,
+    redirectUri?: string
+  ): boolean {
     const cleanId = String(clientId || '').trim();
     const cleanSecret = String(clientSecret || '').trim();
     if (!cleanId.includes('.apps.googleusercontent.com') || cleanSecret.length < 8) {
@@ -2466,11 +2588,13 @@ export class VaultStore {
     if (this.state.googleAuthSettings?.configured) {
       return false;
     }
+    const uriCheck = validateGoogleOAuthRedirectUri(redirectUri);
     const res = this.updateGoogleAuthSettings(
       {
         enabled: true,
         clientId: cleanId,
         clientSecret,
+        redirectUri: uriCheck.valid ? uriCheck.normalized : '',
       },
       'system',
       'system@linkearn.in'

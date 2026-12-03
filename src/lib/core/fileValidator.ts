@@ -153,6 +153,9 @@ export function verifyMagicSignature(ext: string, buf: Uint8Array): boolean {
   if (ext === 'gif') {
     return buf.length >= 3 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46;
   }
+  if (ext === 'ico') {
+    return buf.length >= 4 && buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0x01 && buf[3] === 0x00;
+  }
   if (['zip', 'apk', 'xapk', 'apks', 'docx', 'xlsx', 'pptx'].includes(ext)) {
     return buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 0x03 || buf[2] === 0x05);
   }

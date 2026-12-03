@@ -10,8 +10,57 @@ export const LEGACY_BRAND_LOGO_URLS = [
   'https://i.ibb.co/6R7jnVmm/Screenshot-20261202-222935.webp',
 ] as const;
 
+export function inferFaviconMimeType(logoUrl?: string): string {
+  const clean = String(logoUrl || '').trim().toLowerCase();
+  if (!clean) return 'image/png';
+  if (clean.startsWith('data:image/svg+xml')) return 'image/svg+xml';
+  if (clean.startsWith('data:image/webp')) return 'image/webp';
+  if (clean.startsWith('data:image/x-icon') || clean.startsWith('data:image/vnd.microsoft.icon')) {
+    return 'image/x-icon';
+  }
+  if (clean.startsWith('data:image/jpeg') || clean.startsWith('data:image/jpg')) {
+    return 'image/jpeg';
+  }
+  if (clean.startsWith('data:image/gif')) return 'image/gif';
+  if (clean.startsWith('data:image/png')) return 'image/png';
+
+  const pathPart = clean.split(/[?#]/)[0] || '';
+  if (pathPart.endsWith('.svg')) return 'image/svg+xml';
+  if (pathPart.endsWith('.webp')) return 'image/webp';
+  if (pathPart.endsWith('.ico')) return 'image/x-icon';
+  if (pathPart.endsWith('.jpg') || pathPart.endsWith('.jpeg')) return 'image/jpeg';
+  if (pathPart.endsWith('.gif')) return 'image/gif';
+  return 'image/png';
+}
+
+export function resolveEffectiveLogoUrl(logoUrl?: string): string {
+  const rawUrl = (logoUrl || DEFAULT_BRAND_LOGO_URL).trim();
+  if (!rawUrl) return DEFAULT_BRAND_LOGO_URL;
+  return LEGACY_BRAND_LOGO_URLS.includes(rawUrl as (typeof LEGACY_BRAND_LOGO_URLS)[number])
+    ? DEFAULT_BRAND_LOGO_URL
+    : rawUrl;
+}
+
+export function resolveEffectiveFaviconUrl(logoUrl?: string, faviconUrl?: string): string {
+  const rawFavicon = String(faviconUrl || '').trim();
+  if (
+    rawFavicon &&
+    !LEGACY_BRAND_LOGO_URLS.includes(rawFavicon as (typeof LEGACY_BRAND_LOGO_URLS)[number])
+  ) {
+    return rawFavicon;
+  }
+  const effectiveLogo = resolveEffectiveLogoUrl(logoUrl);
+  if (
+    effectiveLogo === DEFAULT_BRAND_LOGO_URL ||
+    effectiveLogo === DEFAULT_BRAND_LOGO_LIGHT_URL
+  ) {
+    return DEFAULT_BRAND_ICON_URL;
+  }
+  return effectiveLogo;
+}
+
 export function isBuiltinBrandLockup(logoUrl?: string, siteName = 'LinkEarn'): boolean {
-  const effectiveUrl = (logoUrl ?? DEFAULT_BRAND_LOGO_URL).trim();
+  const effectiveUrl = resolveEffectiveLogoUrl(logoUrl);
   const isDefaultUrl =
     effectiveUrl === DEFAULT_BRAND_LOGO_URL ||
     effectiveUrl === DEFAULT_BRAND_LOGO_LIGHT_URL;
@@ -24,28 +73,27 @@ export function BrandLogo({
   siteName = 'LinkEarn',
   heightClass = 'h-8 sm:h-9',
   sizeClass,
+  maxWidthClass,
   roundedClass = 'rounded-lg',
   variant = 'brand',
   layout = 'lockup',
   forceDark = false,
+  forceLight = false,
   className = '',
 }: {
   logoUrl?: string;
   siteName?: string;
   heightClass?: string;
   sizeClass?: string;
+  maxWidthClass?: string;
   roundedClass?: string;
   variant?: 'brand' | 'admin';
   layout?: 'lockup' | 'icon';
   forceDark?: boolean;
+  forceLight?: boolean;
   className?: string;
 }) {
-  const rawUrl = (logoUrl ?? DEFAULT_BRAND_LOGO_URL).trim();
-  const effectiveUrl = LEGACY_BRAND_LOGO_URLS.includes(
-    rawUrl as (typeof LEGACY_BRAND_LOGO_URLS)[number]
-  )
-    ? DEFAULT_BRAND_LOGO_URL
-    : rawUrl;
+  const effectiveUrl = resolveEffectiveLogoUrl(logoUrl);
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
@@ -54,9 +102,13 @@ export function BrandLogo({
 
   const resolvedHeightClass =
     sizeClass && !heightClass ? sizeClass : heightClass;
+  const resolvedMaxWidthClass =
+    maxWidthClass || (layout === 'icon' ? 'max-w-full' : 'max-w-[140px] sm:max-w-[200px]');
 
   if (effectiveUrl && !imgFailed) {
-    const isDefaultAsset = effectiveUrl === DEFAULT_BRAND_LOGO_URL;
+    const isDefaultAsset =
+      effectiveUrl === DEFAULT_BRAND_LOGO_URL ||
+      effectiveUrl === DEFAULT_BRAND_LOGO_LIGHT_URL;
 
     if (isDefaultAsset) {
       if (layout === 'icon') {
@@ -67,6 +119,21 @@ export function BrandLogo({
             <img
               src={DEFAULT_BRAND_ICON_URL}
               alt={`${siteName} icon`}
+              onError={() => setImgFailed(true)}
+              className={`${resolvedHeightClass} w-auto max-w-full object-contain`}
+            />
+          </span>
+        );
+      }
+
+      if (forceLight) {
+        return (
+          <span
+            className={`inline-flex items-center justify-center shrink-0 select-none ${className}`}
+          >
+            <img
+              src={DEFAULT_BRAND_LOGO_LIGHT_URL}
+              alt={`${siteName} logo`}
               onError={() => setImgFailed(true)}
               className={`${resolvedHeightClass} w-auto max-w-full object-contain`}
             />
@@ -117,7 +184,7 @@ export function BrandLogo({
           src={effectiveUrl}
           alt={`${siteName} logo`}
           onError={() => setImgFailed(true)}
-          className={`${resolvedHeightClass} w-auto max-w-[200px] object-contain`}
+          className={`${resolvedHeightClass} w-auto ${resolvedMaxWidthClass} object-contain`}
           referrerPolicy="no-referrer"
         />
       </span>

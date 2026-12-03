@@ -3,8 +3,10 @@ import {
   Activity,
   BarChart3,
   Bell,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   CreditCard,
   Database,
   Download,
@@ -52,7 +54,13 @@ import {
   isSectionPermitted,
 } from '../lib/core/rbac';
 import { AppLink, useRouter } from '../lib/router';
-import { BrandLogo, DEFAULT_BRAND_LOGO_URL, isBuiltinBrandLockup } from '../components/BrandLogo';
+import {
+  BrandLogo,
+  DEFAULT_BRAND_ICON_URL,
+  DEFAULT_BRAND_LOGO_URL,
+  isBuiltinBrandLockup,
+  resolveEffectiveFaviconUrl,
+} from '../components/BrandLogo';
 import { useToast } from '../components/ToastProvider';
 import { PageTransition } from '../components/PageMotion';
 import { AdminIntegrationsSection } from './AdminIntegrationsSection';
@@ -206,13 +214,16 @@ export function AdminPanel({
   });
 
   const [websiteForm, setWebsiteForm] = useState({
-    siteName: 'LinkEarn',
-    tagline: 'Shorten • Share • Earn',
-    heroHeadline: 'Turn links and permitted files into instant INR revenue.',
+    siteName: settings.siteName || 'LinkEarn',
+    tagline: settings.tagline || 'Shorten • Share • Earn',
+    heroHeadline:
+      settings.heroHeadline || 'Turn links and permitted files into instant INR revenue.',
     heroSubtitle:
+      settings.heroSubtitle ||
       'Create protected short links, upload shareable files, and track verified clicks & downloads with instant INR payouts.',
-    dailyEarningHighlight: 'Up to ₹3,000/day',
-    logoUrl: DEFAULT_BRAND_LOGO_URL,
+    dailyEarningHighlight: settings.dailyEarningHighlight || 'Up to ₹3,000/day',
+    logoUrl: settings.logoUrl ?? DEFAULT_BRAND_LOGO_URL,
+    faviconUrl: settings.faviconUrl ?? DEFAULT_BRAND_ICON_URL,
     currency: 'INR' as 'INR',
     defaultRedirectSeconds: 10,
     redirectStepsCount: 8,
@@ -239,6 +250,15 @@ export function AdminPanel({
     adsensePublisherId: '',
   });
   const websiteFormDirtyRef = useRef(false);
+  useEffect(() => {
+    if (!websiteFormDirtyRef.current && (settings.logoUrl !== undefined || settings.faviconUrl !== undefined)) {
+      setWebsiteForm((prev) => ({
+        ...prev,
+        logoUrl: settings.logoUrl ?? prev.logoUrl,
+        faviconUrl: settings.faviconUrl ?? prev.faviconUrl,
+      }));
+    }
+  }, [settings.logoUrl, settings.faviconUrl]);
   const updateWebsiteField = useCallback(
     <K extends keyof typeof websiteForm>(key: K, value: (typeof websiteForm)[K]) => {
       websiteFormDirtyRef.current = true;
@@ -247,6 +267,11 @@ export function AdminPanel({
     []
   );
   const [uploadingBrandLogo, setUploadingBrandLogo] = useState(false);
+  const [portableLogoUrl, setPortableLogoUrl] = useState('');
+  const [copiedPortableLogo, setCopiedPortableLogo] = useState(false);
+  const [uploadingBrandFavicon, setUploadingBrandFavicon] = useState(false);
+  const [portableFaviconUrl, setPortableFaviconUrl] = useState('');
+  const [copiedPortableFavicon, setCopiedPortableFavicon] = useState(false);
 
   const [adSettingsForm, setAdSettingsForm] = useState<AdPlatformSettings>({
     globalCpmPaise: 20000,
@@ -523,6 +548,7 @@ export function AdminPanel({
 
   const handleUploadBrandLogo = async (file: File) => {
     setUploadingBrandLogo(true);
+    setCopiedPortableLogo(false);
     try {
       const fd = new FormData();
       fd.append('kind', 'logo');
@@ -538,12 +564,41 @@ export function AdminPanel({
         return;
       }
       setWebsiteForm((prev) => ({ ...prev, logoUrl: data.url }));
-      pushToast('Brand logo uploaded and applied across the website.', 'success');
+      setPortableLogoUrl(typeof data.portableDataUrl === 'string' ? data.portableDataUrl : '');
+      pushToast('Website logo uploaded and applied across the website.', 'success');
       await refreshPublicSettings();
     } catch {
       pushToast('Network error uploading logo image.', 'error');
     } finally {
       setUploadingBrandLogo(false);
+    }
+  };
+
+  const handleUploadBrandFavicon = async (file: File) => {
+    setUploadingBrandFavicon(true);
+    setCopiedPortableFavicon(false);
+    try {
+      const fd = new FormData();
+      fd.append('kind', 'favicon');
+      fd.append('file', file);
+      const res = await apiFetch('/api/admin/brand/upload-asset', {
+        method: 'POST',
+        credentials: 'include',
+        body: fd,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.url) {
+        pushToast(data?.error || 'Failed to upload favicon image.', 'error');
+        return;
+      }
+      setWebsiteForm((prev) => ({ ...prev, faviconUrl: data.url }));
+      setPortableFaviconUrl(typeof data.portableDataUrl === 'string' ? data.portableDataUrl : '');
+      pushToast('Favicon uploaded and applied to browser tabs & search metadata.', 'success');
+      await refreshPublicSettings();
+    } catch {
+      pushToast('Network error uploading favicon image.', 'error');
+    } finally {
+      setUploadingBrandFavicon(false);
     }
   };
 
@@ -691,11 +746,12 @@ export function AdminPanel({
       >
         <div className="h-16 px-3.5 border-b border-slate-200 dark:border-[#2a2342] flex items-center justify-between gap-2">
           {!sidebarCollapsed && (
-            <AppLink href="/admin/dashboard" className="font-display text-base font-bold flex items-center gap-2 min-w-0">
+            <AppLink href="/admin/dashboard" className="font-display text-base font-bold flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
               <BrandLogo
                 logoUrl={websiteForm.logoUrl || settings.logoUrl}
                 siteName={websiteForm.siteName || 'LinkEarn'}
                 heightClass="h-7 sm:h-8"
+                maxWidthClass="max-w-[125px]"
                 variant="admin"
               />
               {!isBuiltinBrandLockup(
@@ -757,6 +813,12 @@ export function AdminPanel({
                   heightClass="h-7"
                   variant="admin"
                 />
+                {!isBuiltinBrandLockup(
+                  websiteForm.logoUrl || settings.logoUrl,
+                  websiteForm.siteName || 'LinkEarn'
+                ) && (
+                  <span className="truncate">{websiteForm.siteName || 'LinkEarn'}</span>
+                )}
                 <span className="px-1.5 py-0.5 rounded bg-[#8a2be2]/15 text-[#7c3aed] dark:text-[#c084fc] text-[10px] font-mono uppercase tracking-wider shrink-0">
                   Admin
                 </span>
@@ -1630,24 +1692,45 @@ export function AdminPanel({
                 <h2 className="font-display text-base font-bold">
                   Website Brand Logo, Withdrawal Limits, Click Rates &amp; Commission Settings
                 </h2>
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-[#2a2342] bg-slate-50/80 dark:bg-[#120e1f] flex flex-col sm:flex-row sm:items-center gap-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
-                    <div className="px-3 py-2 rounded-lg bg-[#0b0914] inline-flex items-center justify-center">
-                      <BrandLogo
-                        logoUrl={websiteForm.logoUrl}
-                        siteName={websiteForm.siteName || 'LinkEarn'}
-                        heightClass="h-9"
-                        forceDark
-                      />
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-[#2a2342] bg-slate-50/80 dark:bg-[#120e1f] space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div>
+                      <p className="font-semibold text-sm text-slate-900 dark:text-[#f5f7ff]">
+                        Website Logo
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-[#8b849b] mt-0.5">
+                        Upload a transparent PNG, SVG, or WebP logo (or paste a logo URL). Applied globally to navbar, login screens, dashboard, /r/* steps, and browser favicon.
+                      </p>
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-[#8b849b]">
-                      <p className="font-semibold text-slate-900 dark:text-[#f5f7ff]">Live Global Logo</p>
-                      <p>Used across header, footer, login, dashboard, /r/*, and favicon.</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 shrink-0">
+                      <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-col items-center justify-center gap-1.5 min-w-[175px] sm:min-w-[190px]">
+                        <BrandLogo
+                          logoUrl={websiteForm.logoUrl}
+                          siteName={websiteForm.siteName || 'LinkEarn'}
+                          heightClass="h-8"
+                          forceLight
+                        />
+                        <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
+                          Light Mode Preview
+                        </span>
+                      </div>
+                      <div className="rounded-lg border border-[#2a2342] bg-[#0b0914] px-4 py-3 flex flex-col items-center justify-center gap-1.5 min-w-[175px] sm:min-w-[190px]">
+                        <BrandLogo
+                          logoUrl={websiteForm.logoUrl}
+                          siteName={websiteForm.siteName || 'LinkEarn'}
+                          heightClass="h-8"
+                          forceDark
+                        />
+                        <span className="text-[10px] font-medium text-[#8b849b] uppercase tracking-wider">
+                          Dark Mode Preview
+                        </span>
+                      </div>
                     </div>
                   </div>
-                  <div className="flex-1 space-y-2">
+
+                  <div className="space-y-2">
                     <label htmlFor="admin-website-logo-url" className="block font-medium">
-                      Website Logo URL (https://, http://, or /path)
+                      Website Logo URL (https://, http://, /path, or safe data:image/...)
                     </label>
                     <div className="flex flex-wrap items-center gap-2">
                       <input
@@ -1660,10 +1743,10 @@ export function AdminPanel({
                       />
                       <label className="h-9 px-3 rounded-lg border border-[#8a2be2]/40 bg-[#8a2be2]/10 text-[#7c3aed] dark:text-[#d8b4fe] hover:bg-[#8a2be2]/20 inline-flex items-center gap-1.5 cursor-pointer font-semibold">
                         <ImagePlus className="w-3.5 h-3.5" />
-                        <span>{uploadingBrandLogo ? 'Uploading...' : 'Upload Logo'}</span>
+                        <span>{uploadingBrandLogo ? 'Uploading...' : 'Upload Logo (PNG/SVG/WebP)'}</span>
                         <input
                           type="file"
-                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          accept=".png,.svg,.webp,.jpg,.jpeg,.gif,image/png,image/svg+xml,image/webp,image/jpeg,image/gif"
                           className="sr-only"
                           disabled={uploadingBrandLogo}
                           onChange={(e) => {
@@ -1675,18 +1758,199 @@ export function AdminPanel({
                       </label>
                       <button
                         type="button"
-                        onClick={() => updateWebsiteField('logoUrl', DEFAULT_BRAND_LOGO_URL)}
+                        onClick={() => {
+                          setPortableLogoUrl('');
+                          updateWebsiteField('logoUrl', DEFAULT_BRAND_LOGO_URL);
+                        }}
                         className="h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#1a1528] font-semibold"
                       >
-                        Use Default Logo
+                        Use Default HD Logo
                       </button>
                       <button
                         type="button"
-                        onClick={() => updateWebsiteField('logoUrl', '')}
+                        onClick={() => {
+                          setPortableLogoUrl('');
+                          updateWebsiteField('logoUrl', '');
+                        }}
                         className="h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#1a1528] text-slate-600 dark:text-slate-300"
                       >
                         Clear
                       </button>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-500 dark:text-[#8b849b]">
+                      <span>
+                        Saved inside server vault storage across restarts. Blank falls back cleanly to the default transparent HD LinkEarn logo.
+                      </span>
+                      {(portableLogoUrl || websiteForm.logoUrl.startsWith('data:image/')) && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const valueToCopy = portableLogoUrl || websiteForm.logoUrl;
+                            try {
+                              await navigator.clipboard.writeText(valueToCopy);
+                              setCopiedPortableLogo(true);
+                              pushToast('Portable logo copied. Set WEBSITE_LOGO_URL in Render env for ephemeral redeploys.', 'success');
+                            } catch {
+                              pushToast('Could not copy to clipboard.', 'error');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300 dark:border-[#2a2342] bg-white dark:bg-[#1a1528] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#221c35] font-medium"
+                        >
+                          {copiedPortableLogo ? (
+                            <Check className="w-3 h-3 text-emerald-500" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedPortableLogo ? 'Copied WEBSITE_LOGO_URL' : 'Copy WEBSITE_LOGO_URL for Render'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Browser Tab Favicon & Google Search Result Icon */}
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-[#2a2342] bg-slate-50/80 dark:bg-[#120e1f] space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div>
+                      <p className="font-semibold text-sm text-slate-900 dark:text-[#f5f7ff]">
+                        Favicon &amp; Search Result Icon
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-[#8b849b] mt-0.5">
+                        Square icon (recommended 512×512 PNG, SVG, WebP, or ICO) shown in browser tabs, /favicon.ico, Apple touch icons, and Google Search results.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 shrink-0">
+                      {/* Browser Tab Preview */}
+                      <div className="rounded-lg border border-slate-200 dark:border-[#2a2342] bg-white dark:bg-[#1a1528] px-3 py-2.5 flex flex-col justify-between gap-2 min-w-[205px]">
+                        <div className="flex items-center gap-2 rounded-t-md bg-slate-100 dark:bg-[#0b0914] border border-slate-200/80 dark:border-[#2a2342] px-2.5 py-1.5">
+                          <img
+                            src={resolveEffectiveFaviconUrl(websiteForm.logoUrl, websiteForm.faviconUrl)}
+                            alt={`${websiteForm.siteName || 'LinkEarn'} tab icon`}
+                            className="w-4 h-4 rounded-sm object-contain shrink-0"
+                            referrerPolicy="no-referrer"
+                          />
+                          <span className="text-[11px] font-medium text-slate-800 dark:text-slate-100 truncate">
+                            {websiteForm.siteName || 'LinkEarn'}
+                          </span>
+                          <X className="w-3 h-3 text-slate-400 ml-auto shrink-0" />
+                        </div>
+                        <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider text-center">
+                          Browser Tab Preview
+                        </span>
+                      </div>
+                      {/* Search Result Preview */}
+                      <div className="rounded-lg border border-slate-200 dark:border-[#2a2342] bg-white dark:bg-[#1a1528] px-3 py-2.5 flex flex-col justify-between gap-2 min-w-[225px]">
+                        <div className="flex items-center gap-2.5">
+                          <span className="w-7 h-7 rounded-full border border-slate-200 dark:border-[#2a2342] bg-slate-50 dark:bg-[#0b0914] flex items-center justify-center p-1 shrink-0 overflow-hidden">
+                            <img
+                              src={resolveEffectiveFaviconUrl(websiteForm.logoUrl, websiteForm.faviconUrl)}
+                              alt={`${websiteForm.siteName || 'LinkEarn'} search icon`}
+                              className="w-full h-full object-contain"
+                              referrerPolicy="no-referrer"
+                            />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {websiteForm.siteName || 'LinkEarn'}
+                            </p>
+                            <p className="text-[10px] text-[#3977FF] truncate">
+                              {websiteForm.seoTitle || 'URL Shortener & Publisher Rewards'}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider text-center">
+                          Search Result Icon
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label htmlFor="admin-website-favicon-url" className="block font-medium">
+                      Favicon URL (https://, http://, /path, or safe data:image/...)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        id="admin-website-favicon-url"
+                        type="text"
+                        value={websiteForm.faviconUrl}
+                        onChange={(e) => updateWebsiteField('faviconUrl', e.target.value)}
+                        placeholder={DEFAULT_BRAND_ICON_URL}
+                        className="flex-1 min-w-[220px] h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-white dark:bg-[#1a1528] font-mono text-[11px]"
+                      />
+                      <label className="h-9 px-3 rounded-lg border border-[#8a2be2]/40 bg-[#8a2be2]/10 text-[#7c3aed] dark:text-[#d8b4fe] hover:bg-[#8a2be2]/20 inline-flex items-center gap-1.5 cursor-pointer font-semibold">
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        <span>{uploadingBrandFavicon ? 'Uploading...' : 'Upload Favicon (PNG/SVG/WebP/ICO)'}</span>
+                        <input
+                          type="file"
+                          accept=".png,.svg,.webp,.ico,.jpg,.jpeg,.gif,image/png,image/svg+xml,image/webp,image/x-icon,image/vnd.microsoft.icon,image/jpeg,image/gif"
+                          className="sr-only"
+                          disabled={uploadingBrandFavicon}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) void handleUploadBrandFavicon(file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPortableFaviconUrl('');
+                          updateWebsiteField('faviconUrl', DEFAULT_BRAND_ICON_URL);
+                        }}
+                        className="h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#1a1528] font-semibold"
+                      >
+                        Use Default HD Icon
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPortableFaviconUrl('');
+                          updateWebsiteField('faviconUrl', websiteForm.logoUrl || DEFAULT_BRAND_ICON_URL);
+                        }}
+                        className="h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#1a1528] font-semibold"
+                      >
+                        Match Website Logo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPortableFaviconUrl('');
+                          updateWebsiteField('faviconUrl', '');
+                        }}
+                        className="h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#1a1528] text-slate-600 dark:text-slate-300"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-500 dark:text-[#8b849b]">
+                      <span>
+                        Served at /favicon.ico and embedded in Organization Schema.org JSON-LD. Blank falls back cleanly to the custom logo or default LinkEarn square mark.
+                      </span>
+                      {(portableFaviconUrl || websiteForm.faviconUrl.startsWith('data:image/')) && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const valueToCopy = portableFaviconUrl || websiteForm.faviconUrl;
+                            try {
+                              await navigator.clipboard.writeText(valueToCopy);
+                              setCopiedPortableFavicon(true);
+                              pushToast('Portable favicon copied. Set WEBSITE_FAVICON_URL in Render env for ephemeral redeploys.', 'success');
+                            } catch {
+                              pushToast('Could not copy to clipboard.', 'error');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300 dark:border-[#2a2342] bg-white dark:bg-[#1a1528] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#221c35] font-medium"
+                        >
+                          {copiedPortableFavicon ? (
+                            <Check className="w-3 h-3 text-emerald-500" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedPortableFavicon ? 'Copied WEBSITE_FAVICON_URL' : 'Copy WEBSITE_FAVICON_URL for Render'}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
