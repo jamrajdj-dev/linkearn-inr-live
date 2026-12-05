@@ -6,9 +6,7 @@ import { getCurrencyMeta } from '../lib/core/economics';
 import { useI18n } from '../lib/core/i18n';
 import { AppLink, useRouter } from '../lib/router';
 import { BrandLogo, isBuiltinBrandLockup } from './BrandLogo';
-import { GoogleAdSenseSlot } from './GoogleAdSenseSlot';
 import { PageTransition } from './PageMotion';
-import { SiteAdSlot } from './SiteAdSlot';
 
 export function PublicLayout({
   children,
@@ -38,17 +36,17 @@ export function PublicLayout({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
           <AppLink
             href="/"
-            className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-[#f5f7ff] whitespace-nowrap shrink-0 flex items-center gap-2.5"
+            className="font-display text-xl font-bold tracking-[0.02em] text-slate-900 dark:text-[#f5f7ff] whitespace-nowrap shrink-0 flex items-center gap-2.5"
           >
             <BrandLogo
               logoUrl={settings.logoUrl}
               siteName={settings.siteName || 'LinkEarn'}
-              heightClass="h-8 sm:h-9"
+              heightClass="h-9 sm:h-10"
             />
             {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
               <span className="sr-only">{settings.siteName || 'LinkEarn'}</span>
             ) : (
-              <span>{settings.siteName || 'LinkEarn'}</span>
+              <span style={{ fontKerning: 'none' }}>{settings.siteName || 'LinkEarn'}</span>
             )}
           </AppLink>
 
@@ -153,45 +151,26 @@ export function PublicLayout({
         </div>
       )}
 
-      <GoogleAdSenseSlot
-        placement="header_banner"
-        className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4"
-      />
-
       <main className="flex-1">
         <PageTransition routeKey={pathname}>
           {children}
-          {pathname !== '/' && (
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8">
-              <SiteAdSlot placement="public_pages" />
-            </div>
-          )}
         </PageTransition>
       </main>
-
-      <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-6">
-        <SiteAdSlot placement="global_footer" maxAds={1} />
-      </div>
-
-      <GoogleAdSenseSlot
-        placement="footer_banner"
-        className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4"
-      />
 
       <footer className="border-t border-slate-200 dark:border-[#2a2342] bg-white dark:bg-[#120e1f] mt-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
             <div className="space-y-3">
-              <div className="font-display text-lg font-bold text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2.5">
+              <div className="font-display text-lg font-bold tracking-[0.02em] text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2.5">
                 <BrandLogo
                   logoUrl={settings.logoUrl}
                   siteName={settings.siteName || 'LinkEarn'}
-                  heightClass="h-9"
+                  heightClass="h-10"
                 />
                 {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
                   <span className="sr-only">{settings.siteName || 'LinkEarn'}</span>
                 ) : (
-                  <span>{settings.siteName || 'LinkEarn'}</span>
+                  <span style={{ fontKerning: 'none' }}>{settings.siteName || 'LinkEarn'}</span>
                 )}
               </div>
               <p className="text-sm text-slate-600 dark:text-[#8b849b] leading-relaxed">
@@ -306,7 +285,7 @@ export function PublicLayout({
               © {new Date().getFullYear()} {settings.siteName || 'LinkEarn'} · Currency: {getCurrencyMeta(settings.currency).label} · Primary Payout: UPI &amp; Bank
             </p>
             <div className="flex flex-wrap items-center gap-4">
-              <span>Support: {settings.supportEmail || 'support@linkearn.in'}</span>
+              <span>Support: {settings.supportEmail || 'support@linkearn.qd.je'}</span>
               {settings.whatsappUrl && (
                 <a
                   href={settings.whatsappUrl}

@@ -27,6 +27,7 @@ import {
   setInMemoryAdminToken,
   setInMemoryUserToken,
 } from './sessionMemory';
+import { resolveCanonicalSiteBase } from './core/brandSeoHtml';
 import { setActiveSiteCurrency } from './core/economics';
 import type {
   AdminAccountView,
@@ -45,6 +46,7 @@ if (typeof window !== 'undefined') {
 
 export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   siteName: 'LinkEarn',
+  siteDomain: 'linkearn.qd.je',
   tagline: 'Shorten • Share • Earn',
   heroHeadline: 'Turn links and permitted files into instant INR revenue.',
   heroSubtitle:
@@ -300,10 +302,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       (settings.seoDescription || '').trim() ||
       'Shorten links, host verified files, analyze audience traffic, and earn INR payouts via UPI and Bank Transfer.';
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const siteBase = resolveCanonicalSiteBase(settings, origin);
+    const canonicalUrl = `${siteBase}/`;
     const toAbsoluteUrl = (val: string) => {
       if (!val) return '';
       if (/^https?:\/\//i.test(val) || val.startsWith('data:')) return val;
-      if (origin && val.startsWith('/')) return `${origin}${val}`;
+      if (siteBase && val.startsWith('/')) return `${siteBase}${val}`;
       return val;
     };
 
@@ -333,6 +337,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       el.content = content;
     };
 
+    let canonicalEl = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonicalEl) {
+      canonicalEl = document.createElement('link');
+      canonicalEl.rel = 'canonical';
+      document.head.appendChild(canonicalEl);
+    }
+    canonicalEl.href = canonicalUrl;
+
     if (iconHref) {
       upsertHeadLink('link[rel="icon"]:not([sizes])', 'icon', undefined, true);
       upsertHeadLink('link[rel="icon"][sizes="48x48"]', 'icon', '48x48', true);
@@ -343,6 +355,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     document.title = title;
     upsertHeadMeta('name', 'description', description);
     upsertHeadMeta('property', 'og:site_name', siteName);
+    upsertHeadMeta('property', 'og:url', canonicalUrl);
     upsertHeadMeta('property', 'og:title', title);
     upsertHeadMeta('property', 'og:description', description);
     upsertHeadMeta('property', 'og:image', toAbsoluteUrl(effectiveLogo));
@@ -358,7 +371,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           {
             '@type': 'Organization',
             name: siteName,
-            url: origin || '/',
+            url: siteBase,
             logo: {
               '@type': 'ImageObject',
               url: toAbsoluteUrl(iconHref || effectiveLogo),
@@ -368,12 +381,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           {
             '@type': 'WebSite',
             name: siteName,
-            url: origin || '/',
+            url: siteBase,
             description,
           },
           {
             '@type': 'WebApplication',
             name: title,
+            url: siteBase,
             applicationCategory: 'BusinessApplication',
             operatingSystem: 'All',
             description,
@@ -392,6 +406,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     settings.logoUrl,
     settings.faviconUrl,
     settings.siteName,
+    settings.siteDomain,
     settings.seoTitle,
     settings.seoDescription,
   ]);

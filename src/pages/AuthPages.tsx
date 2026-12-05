@@ -229,13 +229,16 @@ export function LoginPage() {
             <BrandLogo
               logoUrl={settings.logoUrl}
               siteName={settings.siteName || 'LinkEarn'}
-              heightClass="h-10"
+              heightClass="h-11 sm:h-12"
               className="mx-auto"
             />
             {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
               <h1 className="sr-only">{settings.siteName || 'LinkEarn'}</h1>
             ) : (
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight bg-gradient-to-r from-[#7c3aed] via-[#3977ff] to-[#0ea5e9] dark:from-[#e9d5ff] dark:via-[#60a5fa] dark:to-[#22d3ee] bg-clip-text text-transparent">
+              <h1
+                className="font-display text-2xl sm:text-3xl font-extrabold tracking-[0.02em] bg-gradient-to-r from-[#7c3aed] via-[#3977ff] to-[#0ea5e9] dark:from-[#e9d5ff] dark:via-[#60a5fa] dark:to-[#22d3ee] bg-clip-text text-transparent"
+                style={{ fontKerning: 'none' }}
+              >
                 {settings.siteName || 'LinkEarn'}
               </h1>
             )}
@@ -585,7 +588,7 @@ export function RegisterPage() {
           <BrandLogo
             logoUrl={settings.logoUrl}
             siteName={settings.siteName || 'LinkEarn'}
-            heightClass="h-9"
+            heightClass="h-10 sm:h-11"
             className="mx-auto"
           />
           <h1 className="font-display text-2xl font-bold bg-gradient-to-r from-[#7c3aed] via-[#3977ff] to-[#0ea5e9] dark:from-[#e9d5ff] dark:via-[#60a5fa] dark:to-[#22d3ee] bg-clip-text text-transparent">

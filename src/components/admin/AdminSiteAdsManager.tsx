@@ -1,16 +1,23 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Eye, EyeOff, ImagePlus, Megaphone, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Globe, ImagePlus, Megaphone, Pencil, Plus, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
+import { useAuth } from '../../lib/authContext';
 import { useToast } from '../ToastProvider';
+import { detectPastedAdSnippet, parseAdEmbed } from '../../lib/core/adEmbedParser';
+import { DEFAULT_SITE_DOMAIN, filterShortLinkPlacements } from '../../lib/core/adRouteGuard';
 import { apiFetch } from '../../lib/sessionMemory';
 import type { RedirectAdvertisement, SiteAdPlacement } from '../../types/linkearn';
 
 const PLACEMENT_OPTIONS: Array<{ id: SiteAdPlacement; label: string; hint: string }> = [
-  { id: 'home_mid', label: 'Homepage', hint: 'Shown on main landing page' },
-  { id: 'user_dashboard', label: 'User Dashboard', hint: 'Shown inside publisher workspace' },
-  { id: 'public_pages', label: 'Public Pages', hint: 'About, Features, FAQ, Pricing' },
-  { id: 'global_footer', label: 'Global Footer', hint: 'Bottom strip across public site' },
-  { id: 'redirect_steps', label: 'Redirect Steps (1–8)', hint: 'Shown during link verification' },
-  { id: 'final_page', label: 'Final Download Page', hint: 'Shown beside Download button' },
+  {
+    id: 'redirect_steps',
+    label: 'Short Link & Redirect Steps (1–8)',
+    hint: 'Runs on /go/:code & verification steps 1–8',
+  },
+  {
+    id: 'final_page',
+    label: 'Final Download / Target Page',
+    hint: 'Runs beside Download / Unlock button (/download/:code)',
+  },
 ];
 
 export function AdminSiteAdsManager({
@@ -22,7 +29,11 @@ export function AdminSiteAdsManager({
   initialAds?: RedirectAdvertisement[];
   onChanged?: (ads: RedirectAdvertisement[]) => void;
 }) {
+  const { settings } = useAuth();
   const { pushToast } = useToast();
+  const activeSiteName = settings.siteName || 'LinkEarn';
+  const activeDomain = settings.siteDomain || DEFAULT_SITE_DOMAIN;
+
   const [ads, setAds] = useState<RedirectAdvertisement[]>(initialAds || []);
   const [loading, setLoading] = useState(!initialAds);
   const [saving, setSaving] = useState(false);
@@ -41,11 +52,11 @@ export function AdminSiteAdsManager({
   const [adBadge, setAdBadge] = useState('Sponsored');
   const [adActive, setAdActive] = useState(true);
   const [adPlacements, setAdPlacements] = useState<SiteAdPlacement[]>([
-    'home_mid',
     'redirect_steps',
     'final_page',
   ]);
   const [adSteps, setAdSteps] = useState<number[]>([1, 2, 3, 4, 5, 6, 7, 8]);
+  const [quickPasteInput, setQuickPasteInput] = useState('');
 
   const loadAds = useCallback(async () => {
     setLoading(true);
@@ -86,8 +97,31 @@ export function AdminSiteAdsManager({
     setAdCustomHtml('');
     setAdBadge('Sponsored');
     setAdActive(true);
-    setAdPlacements(['home_mid', 'redirect_steps', 'final_page']);
+    setAdPlacements(['redirect_steps', 'final_page']);
     setAdSteps([1, 2, 3, 4, 5, 6, 7, 8]);
+    setQuickPasteInput('');
+  };
+
+  const handleQuickPasteFill = () => {
+    const detected = detectPastedAdSnippet(quickPasteInput);
+    if (!detected) {
+      pushToast('Paste a valid https:// ad link or <script>/<div> HTML ad code.', 'error');
+      return;
+    }
+    if (detected.kind === 'direct_url') {
+      setAdType('sponsor_card');
+      setAdTargetUrl(detected.targetUrl || '');
+      if (!adTitle.trim()) setAdTitle(detected.suggestedTitle);
+      if (!adHeadline.trim()) setAdHeadline('Featured Partner Offer');
+      if (!adCta.trim()) setAdCta('Open Offer');
+      pushToast('Direct ad URL detected and filled into form.', 'success');
+    } else {
+      setAdType('html_embed');
+      setAdCustomHtml(detected.customHtml || '');
+      if (!adTitle.trim()) setAdTitle(detected.suggestedTitle);
+      if (!adHeadline.trim()) setAdHeadline(detected.suggestedTitle);
+      pushToast('HTML / Script ad code detected and filled into form.', 'success');
+    }
   };
 
   const startEdit = (ad: RedirectAdvertisement) => {
@@ -103,7 +137,7 @@ export function AdminSiteAdsManager({
     setAdCustomHtml(ad.customHtml || '');
     setAdBadge(ad.badgeText || 'Sponsored');
     setAdActive(ad.active);
-    setAdPlacements(
+    const derivedShortPlacements = filterShortLinkPlacements(
       Array.isArray(ad.placements) && ad.placements.length > 0
         ? ad.placements
         : [
@@ -111,7 +145,10 @@ export function AdminSiteAdsManager({
             ...(ad.showOnFinalPage ? (['final_page'] as const) : []),
           ]
     );
-    setAdSteps(ad.assignedSteps || []);
+    setAdPlacements(
+      derivedShortPlacements.length > 0 ? derivedShortPlacements : ['redirect_steps', 'final_page']
+    );
+    setAdSteps(ad.assignedSteps?.length ? ad.assignedSteps : [1, 2, 3, 4, 5, 6, 7, 8]);
   };
 
   const togglePlacement = (placement: SiteAdPlacement) => {
@@ -148,6 +185,11 @@ export function AdminSiteAdsManager({
   const handleSaveAd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canWrite) return;
+    const cleanPlacements = filterShortLinkPlacements(adPlacements);
+    if (cleanPlacements.length === 0) {
+      pushToast('Select Redirect Steps (1–8) and/or Final Download Page.', 'error');
+      return;
+    }
     setSaving(true);
     try {
       const url = editingAdId
@@ -161,7 +203,7 @@ export function AdminSiteAdsManager({
         body: JSON.stringify({
           title: adTitle,
           adType,
-          placements: adPlacements,
+          placements: cleanPlacements,
           placementLabel: adPlacementLabel,
           headline: adHeadline || adTitle,
           bodyText: adBody,
@@ -171,8 +213,8 @@ export function AdminSiteAdsManager({
           customHtml: adType === 'html_embed' ? adCustomHtml : undefined,
           badgeText: adBadge,
           active: adActive,
-          assignedSteps: adPlacements.includes('redirect_steps') ? adSteps : [],
-          showOnFinalPage: adPlacements.includes('final_page'),
+          assignedSteps: cleanPlacements.includes('redirect_steps') ? adSteps : [],
+          showOnFinalPage: cleanPlacements.includes('final_page'),
         }),
       });
       const data = await res.json();
@@ -198,6 +240,7 @@ export function AdminSiteAdsManager({
       credentials: 'include',
       body: JSON.stringify({
         ...ad,
+        placements: filterShortLinkPlacements(ad.placements),
         active: !ad.active,
       }),
     });
@@ -224,8 +267,44 @@ export function AdminSiteAdsManager({
     }
   };
 
+  const activeCount = ads.filter((a) => a.active).length;
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
+      <div
+        data-testid="admin-ads-domain-banner"
+        className="lg:col-span-12 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 dark:bg-emerald-950/20 p-4 flex flex-wrap items-center justify-between gap-3"
+      >
+        <div className="flex items-start gap-3">
+          <Globe className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                Website: {activeSiteName}
+              </p>
+              <span
+                data-testid="admin-ads-domain-badge"
+                className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+              >
+                {activeDomain}
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-[#8a2be2]/15 text-[#7c3aed] dark:text-[#d8b4fe] font-mono text-[11px] font-semibold">
+                Shortened Links &amp; File Downloads Only
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              Main homepage (/), public pages, user dashboard, and admin panels stay completely ad-free. Partner ads execute exclusively inside shortened link gates (/go/*, /r/*, /s/*, /d/*, Steps 1–8) and Final Download pages (/download/*).
+            </p>
+          </div>
+        </div>
+        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/80 dark:bg-[#120e1f] border border-emerald-500/25 font-mono text-[11px] text-slate-700 dark:text-slate-200 shrink-0">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+          <span>
+            {activeCount} Active / {ads.length} Total
+          </span>
+        </div>
+      </div>
+
       <form
         onSubmit={handleSaveAd}
         className="lg:col-span-5 bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl p-5 space-y-3.5"
@@ -234,10 +313,10 @@ export function AdminSiteAdsManager({
           <div>
             <h3 className="font-display text-base font-bold flex items-center gap-2">
               <Megaphone className="w-4 h-4 text-[#8a2be2]" />
-              <span>{editingAdId ? 'Edit Website Ad' : 'Create Any Website Ad'}</span>
+              <span>{editingAdId ? 'Edit Short-Link Ad' : 'Add New Short-Link Ad'}</span>
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-[#8b849b]">
-              Place sponsor cards, image banners, or third-party HTML/AdSense codes anywhere.
+              Add Smartlink URLs, Popunder/Social Bar scripts, banners, or custom HTML for {activeDomain} link &amp; download gates.
             </p>
           </div>
           {editingAdId && (
@@ -245,6 +324,30 @@ export function AdminSiteAdsManager({
               + New Ad
             </button>
           )}
+        </div>
+
+        <div className="rounded-xl border border-[#8a2be2]/25 bg-[#8a2be2]/5 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="quick-ad-paste" className="font-semibold text-[11px] flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-[#8a2be2]" />
+              <span>Quick Paste Ad Link or &lt;script&gt; / HTML Code</span>
+            </label>
+            <button
+              type="button"
+              onClick={handleQuickPasteFill}
+              className="px-2.5 py-1 rounded-md bg-[#8a2be2] text-white text-[11px] font-semibold hover:opacity-95 shrink-0"
+            >
+              Auto-Fill Form
+            </button>
+          </div>
+          <textarea
+            id="quick-ad-paste"
+            rows={2}
+            value={quickPasteInput}
+            onChange={(e) => setQuickPasteInput(e.target.value)}
+            placeholder="Paste https://... direct ad URL or <script ...></script> + <div> ad code"
+            className="w-full p-2 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-white dark:bg-[#120e1f] font-mono text-[11px]"
+          />
         </div>
 
         <div>
@@ -257,7 +360,7 @@ export function AdminSiteAdsManager({
             required
             value={adTitle}
             onChange={(e) => setAdTitle(e.target.value)}
-            placeholder="e.g., Homepage Top Promo or AdSense Banner"
+            placeholder="e.g., Bauval Native Banner (Zone 21) or Smartlink"
             className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]"
           />
         </div>
@@ -273,7 +376,7 @@ export function AdminSiteAdsManager({
               onChange={(e) => setAdType(e.target.value as RedirectAdvertisement['adType'])}
               className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]"
             >
-              <option value="sponsor_card">Sponsor Card</option>
+              <option value="sponsor_card">Sponsor Card / Smartlink</option>
               <option value="banner">Banner Ad</option>
               <option value="image_banner">Image Banner (Upload / URL)</option>
               <option value="native">Native Ad</option>
@@ -311,7 +414,7 @@ export function AdminSiteAdsManager({
               className="w-full p-2.5 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono text-[11px]"
             />
             <p className="mt-1 text-[11px] text-slate-500">
-              Rendered safely inside a sandboxed container so third-party scripts cannot touch sessions.
+              Runs strictly inside shortened link redirect steps and download gate pages on {activeDomain}.
             </p>
           </div>
         ) : (
@@ -326,7 +429,7 @@ export function AdminSiteAdsManager({
                 required
                 value={adHeadline}
                 onChange={(e) => setAdHeadline(e.target.value)}
-                placeholder="Earn Faster with Verified Cloud Tools"
+                placeholder="Featured Partner Offer"
                 className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]"
               />
             </div>
@@ -410,8 +513,8 @@ export function AdminSiteAdsManager({
         )}
 
         <div className="space-y-2 pt-1">
-          <span className="block font-medium">Where to Display Across Website</span>
-          <div className="grid grid-cols-2 gap-2">
+          <span className="block font-medium">Short-Link Funnel Placements ({activeDomain})</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {PLACEMENT_OPTIONS.map((opt) => {
               const selected = adPlacements.includes(opt.id);
               return (
@@ -419,14 +522,14 @@ export function AdminSiteAdsManager({
                   key={opt.id}
                   type="button"
                   onClick={() => togglePlacement(opt.id)}
-                  className={`p-2 rounded-lg border text-left transition-colors ${
+                  className={`p-2.5 rounded-lg border text-left transition-colors ${
                     selected
                       ? 'border-[#8a2be2] bg-[#8a2be2]/10 text-[#7c3aed] dark:text-[#d8b4fe]'
                       : 'border-slate-200 dark:border-[#2a2342] hover:bg-slate-50 dark:hover:bg-[#120e1f]'
                   }`}
                 >
                   <p className="font-semibold text-[11px]">{opt.label}</p>
-                  <p className="text-[10px] opacity-75 truncate">{opt.hint}</p>
+                  <p className="text-[10px] opacity-75">{opt.hint}</p>
                 </button>
               );
             })}
@@ -469,7 +572,7 @@ export function AdminSiteAdsManager({
               checked={adActive}
               onChange={(e) => setAdActive(e.target.checked)}
             />
-            <span>Active (Live on Selected Pages)</span>
+            <span>Active (Live on Shortened Links &amp; Download Gates)</span>
           </label>
         </div>
 
@@ -480,86 +583,109 @@ export function AdminSiteAdsManager({
             className="le-btn-shine w-full h-10 inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-[#8a2be2] to-[#3977ff] text-white font-semibold"
           >
             <Plus className="w-4 h-4" />
-            <span>{saving ? 'Saving...' : editingAdId ? 'Update Website Ad' : 'Publish Website Ad'}</span>
+            <span>{saving ? 'Saving...' : editingAdId ? 'Update Short-Link Ad' : 'Publish Short-Link Ad'}</span>
           </button>
         )}
       </form>
 
       <div className="lg:col-span-7 bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl p-5 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-base font-bold">
-            Active &amp; Scheduled Website Ads ({ads.length})
+            Short-Link &amp; Download Ads ({ads.length})
           </h3>
+          <span className="font-mono text-[11px] text-slate-500 dark:text-[#8b849b]">
+            Domain: {activeDomain}
+          </span>
         </div>
         {loading ? (
           <p className="py-10 text-center text-slate-500">Loading site advertisements...</p>
         ) : ads.length === 0 ? (
           <p className="py-10 text-center text-slate-500">
-            No website ads published yet. Create one on the left to place ads on Homepage, Dashboard, Footer, or Redirect Steps.
+            No short-link advertisements published yet. Add a Smartlink, script tag, or banner on the left to run ads on {activeDomain} redirect steps and final download pages.
           </p>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-[#2a2342]">
-            {ads.map((ad) => (
-              <div key={ad.adId} className="py-3.5 flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1 min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-sm">{ad.title}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                        ad.active
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                          : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {ad.active ? 'Active' : 'Paused'}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-[#120e1f] font-mono text-[10px]">
-                      {ad.adType}
-                    </span>
+            {ads.map((ad) => {
+              const embedSummary =
+                ad.adType === 'html_embed' ? parseAdEmbed(ad.customHtml || '').summaryLabel : '';
+              const snippetPreview =
+                ad.adType === 'html_embed'
+                  ? (ad.customHtml || '').replace(/\s+/g, ' ').trim()
+                  : ad.targetUrl || ad.headline;
+              const normalizedPlacements = filterShortLinkPlacements(ad.placements);
+              return (
+                <div key={ad.adId} className="py-3.5 flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-sm">{ad.title}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                          ad.active
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                            : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {ad.active ? 'Active' : 'Paused'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-[#120e1f] font-mono text-[10px]">
+                        {ad.adType}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 font-mono text-[10px]">
+                        {activeDomain}
+                      </span>
+                    </div>
+                    <p className="text-slate-600 dark:text-[#8b849b] truncate">
+                      {ad.adType === 'html_embed'
+                        ? embedSummary
+                        : `${ad.headline}${ad.targetUrl ? ` · ${ad.targetUrl}` : ''}`}
+                    </p>
+                    {snippetPreview && (
+                      <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-[#120e1f] px-2 py-1 rounded border border-slate-200/70 dark:border-[#2a2342] truncate">
+                        {snippetPreview}
+                      </p>
+                    )}
+                    <p className="font-mono text-[11px] text-slate-500">
+                      Placements: {normalizedPlacements.join(', ') || 'none'}
+                      {ad.assignedSteps?.length ? ` (Steps ${ad.assignedSteps.join(',')})` : ''} ·{' '}
+                      {ad.impressions || 0} views · {ad.clicks || 0} clicks
+                    </p>
                   </div>
-                  <p className="text-slate-600 dark:text-[#8b849b] truncate">
-                    {ad.adType === 'html_embed'
-                      ? 'Sandboxed HTML / Ad Script Embed'
-                      : `${ad.headline}${ad.targetUrl ? ` · ${ad.targetUrl}` : ''}`}
-                  </p>
-                  <p className="font-mono text-[11px] text-slate-500">
-                    Placements: {(ad.placements || []).join(', ') || 'none'}
-                    {ad.assignedSteps?.length ? ` (Steps ${ad.assignedSteps.join(',')})` : ''} ·{' '}
-                    {ad.impressions || 0} views · {ad.clicks || 0} clicks
-                  </p>
-                </div>
 
-                {canWrite && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleActive(ad)}
-                      aria-label={ad.active ? `Pause ${ad.title}` : `Activate ${ad.title}`}
-                      title={ad.active ? 'Pause ad' : 'Activate ad'}
-                      className="p-1.5 rounded border border-slate-200 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f]"
-                    >
-                      {ad.active ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => startEdit(ad)}
-                      aria-label={`Edit ${ad.title}`}
-                      className="p-1.5 rounded border border-slate-200 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f]"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(ad.adId)}
-                      aria-label={`Delete ${ad.title}`}
-                      className="p-1.5 rounded border border-slate-200 dark:border-[#2a2342] text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
+                  {canWrite && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleActive(ad)}
+                        aria-label={ad.active ? `Pause ${ad.title}` : `Activate ${ad.title}`}
+                        title={ad.active ? 'Pause ad' : 'Activate ad'}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded border border-slate-200 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] text-[11px] font-medium"
+                      >
+                        {ad.active ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        <span>{ad.active ? 'Pause' : 'Activate'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startEdit(ad)}
+                        aria-label={`Edit ${ad.title}`}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded border border-slate-200 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] text-[11px] font-medium"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(ad.adId)}
+                        aria-label={`Delete ${ad.title}`}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded border border-slate-200 dark:border-[#2a2342] text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-[11px] font-medium"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

@@ -35,10 +35,8 @@ import { AppLink, useRouter } from '../lib/router';
 import { sortByCreatedAtDesc } from '../lib/core/sanitize';
 import { apiFetch } from '../lib/sessionMemory';
 import { BrandLogo, isBuiltinBrandLockup, UserAvatar } from './BrandLogo';
-import { GoogleAdSenseSlot } from './GoogleAdSenseSlot';
 import { PageTransition } from './PageMotion';
 import { PayoutCelebrationModal } from './PayoutCelebrationModal';
-import { SiteAdSlot } from './SiteAdSlot';
 import type { NotificationItem, UserNotificationRecord } from '../types/linkearn';
 
 export function AppShell({
@@ -285,17 +283,17 @@ export function AppShell({
         <div className="h-16 px-5 border-b border-slate-200 dark:border-[#2a2342] flex items-center justify-between gap-2">
           <AppLink
             href="/"
-            className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2 min-w-0"
+            className="font-display text-lg font-bold tracking-[0.02em] text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2 min-w-0"
           >
             <BrandLogo
               logoUrl={settings.logoUrl}
               siteName={settings.siteName || 'LinkEarn'}
-              heightClass="h-8"
+              heightClass="h-8 sm:h-9"
             />
             {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
               <span className="sr-only">{settings.siteName || 'LinkEarn'}</span>
             ) : (
-              <span className="truncate">{settings.siteName || 'LinkEarn'}</span>
+              <span style={{ fontKerning: 'none' }} className="truncate">{settings.siteName || 'LinkEarn'}</span>
             )}
           </AppLink>
           <span className="px-1.5 py-0.5 rounded bg-[#8a2be2]/15 text-[#7c3aed] dark:text-[#c084fc] text-[10px] font-bold uppercase tracking-wider shrink-0">
@@ -447,16 +445,16 @@ export function AppShell({
             >
               <Menu className="w-4 h-4" />
             </button>
-            <AppLink href="/" className="lg:hidden font-display text-base font-bold text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2 shrink-0">
+            <AppLink href="/" className="lg:hidden font-display text-base font-bold tracking-[0.02em] text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2 shrink-0">
               <BrandLogo
                 logoUrl={settings.logoUrl}
                 siteName={settings.siteName || 'LinkEarn'}
-                heightClass="h-6 sm:h-8"
+                heightClass="h-7 sm:h-8"
               />
               {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
                 <span className="sr-only">{settings.siteName || 'LinkEarn'}</span>
               ) : (
-                <span className="truncate max-w-[110px]">{settings.siteName || 'LinkEarn'}</span>
+                <span style={{ fontKerning: 'none' }} className="truncate max-w-[110px]">{settings.siteName || 'LinkEarn'}</span>
               )}
             </AppLink>
             <span className="hidden sm:inline lg:hidden text-slate-300 dark:text-[#2a2342]">/</span>
@@ -644,10 +642,7 @@ export function AppShell({
                 Your account is currently suspended. Payouts and new links are paused; please open a Support ticket to appeal.
               </div>
             )}
-            <GoogleAdSenseSlot placement="dashboard_top" className="pb-1" />
             {children}
-            <SiteAdSlot placement="user_dashboard" maxAds={2} className="pt-2" />
-            <GoogleAdSenseSlot placement="user_dashboard" className="pt-2" />
           </PageTransition>
         </main>
       </div>
@@ -664,7 +659,7 @@ export function AppShell({
             <div className="h-16 px-4 border-b border-slate-200 dark:border-[#2a2342] flex items-center justify-between">
               <AppLink
                 href="/"
-                className="font-display text-base font-bold text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2 min-w-0"
+                className="font-display text-base font-bold tracking-[0.02em] text-slate-900 dark:text-[#f5f7ff] flex items-center gap-2 min-w-0"
               >
                 <BrandLogo
                   logoUrl={settings.logoUrl}
@@ -674,7 +669,7 @@ export function AppShell({
                 {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
                   <span className="sr-only">{settings.siteName || 'LinkEarn'}</span>
                 ) : (
-                  <span className="truncate">{settings.siteName || 'LinkEarn'}</span>
+                  <span style={{ fontKerning: 'none' }} className="truncate">{settings.siteName || 'LinkEarn'}</span>
                 )}
               </AppLink>
               <button

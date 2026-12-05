@@ -5,6 +5,7 @@ import { AppLink, useRouter } from '../../lib/router';
 import { BrandLogo, isBuiltinBrandLockup } from '../../components/BrandLogo';
 import { CaptchaWidget } from '../../components/CaptchaWidget';
 import { GoogleAdSenseSlot } from '../../components/GoogleAdSenseSlot';
+import { SiteAdSlot } from '../../components/SiteAdSlot';
 
 export const REDIRECT_FLOW_STORAGE_KEY = 'le_rflow_token';
 
@@ -151,7 +152,10 @@ export function RedirectEntryPage({ shortCode }: { shortCode: string }) {
               heightClass="h-8 sm:h-9"
             />
             {!isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') && (
-              <p className="font-display text-base font-bold text-slate-900 dark:text-[#f5f7ff] truncate">
+              <p
+                className="font-display text-base font-bold tracking-[0.02em] text-slate-900 dark:text-[#f5f7ff] truncate"
+                style={{ fontKerning: 'none' }}
+              >
                 {settings.siteName || 'LinkEarn'}
               </p>
             )}
@@ -277,7 +281,12 @@ export function RedirectEntryPage({ shortCode }: { shortCode: string }) {
           </div>
         )}
 
-        <GoogleAdSenseSlot placement="short_link_page" className="pt-2" />
+        {(loading || requiresPassword || (needsCaptchaChallenge && activeCaptcha && !errorMsg)) && (
+          <>
+            <SiteAdSlot placement="redirect_steps" darkSurface={darkMode} maxAds={4} className="pt-1" />
+            <GoogleAdSenseSlot placement="short_link_page" className="pt-2" />
+          </>
+        )}
       </div>
     </div>
   );

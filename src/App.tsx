@@ -6,8 +6,10 @@ import { RouterProvider, useRouter, AppLink } from './lib/router';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './components/ToastProvider';
 import { usePublicAdSenseConfig } from './lib/adsenseManager';
+import { isShortLinkAdRoute } from './lib/core/adRouteGuard';
 import { PublicLayout } from './components/PublicLayout';
 import { AppShell } from './components/AppShell';
+import { clearInjectedPartnerAdScripts } from './components/SiteAdSlot';
 import { PublicHome } from './pages/PublicHome';
 import {
   AboutPage,
@@ -429,7 +431,13 @@ function AppRoutes() {
 }
 
 function AdSenseHeadBoot() {
-  usePublicAdSenseConfig();
+  const { pathname } = useRouter();
+  usePublicAdSenseConfig(pathname);
+  useEffect(() => {
+    if (!isShortLinkAdRoute(pathname)) {
+      clearInjectedPartnerAdScripts();
+    }
+  }, [pathname]);
   return null;
 }
 
@@ -439,8 +447,8 @@ export default function App() {
       <ToastProvider>
         <LanguageProvider>
           <AuthProvider>
-            <AdSenseHeadBoot />
             <RouterProvider>
+              <AdSenseHeadBoot />
               <AppRoutes />
             </RouterProvider>
           </AuthProvider>

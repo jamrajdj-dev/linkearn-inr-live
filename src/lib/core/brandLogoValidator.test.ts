@@ -98,6 +98,17 @@ test('inferFaviconMimeType and effective icon/logo resolution handle .ico, custo
   assert.equal(inferFaviconMimeType('data:image/x-icon;base64,AAAA'), 'image/x-icon');
 
   assert.equal(resolveEffectiveLogoUrl(''), BUILTIN_BRAND_LOGO_URL);
+  assert.equal(
+    resolveEffectiveLogoUrl('https://i.ibb.co/1tWp9BL4/Screenshot-20261203-224940.webp'),
+    BUILTIN_BRAND_LOGO_URL
+  );
+  assert.equal(
+    resolveEffectiveFaviconUrl(
+      'https://i.ibb.co/1tWp9BL4/Screenshot-20261203-224940.webp',
+      'https://i.ibb.co/MDp4vkKj/Screenshot-20261203-232746.webp'
+    ),
+    BUILTIN_BRAND_ICON_URL
+  );
   assert.equal(resolveEffectiveFaviconUrl(BUILTIN_BRAND_LOGO_URL, ''), BUILTIN_BRAND_ICON_URL);
   assert.equal(
     resolveEffectiveFaviconUrl('https://cdn.example.com/custom-logo.png', ''),

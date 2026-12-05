@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isShortLinkAdRoute } from './core/adRouteGuard';
 import type { PublicAdSenseConfig } from '../types/linkearn';
 
 const EMPTY_ADSENSE_CONFIG: PublicAdSenseConfig = {
@@ -17,6 +18,16 @@ let loadedPublisherScriptId = '';
 let scriptLoadFailed = false;
 let scriptLoadReady = false;
 const listeners = new Set<(cfg: PublicAdSenseConfig) => void>();
+
+function resolveCurrentPath(explicitPathname?: string): string {
+  if (typeof explicitPathname === 'string' && explicitPathname.trim()) {
+    return explicitPathname;
+  }
+  if (typeof window !== 'undefined') {
+    return window.location.pathname || '/';
+  }
+  return '/';
+}
 
 function notifyListeners(cfg: PublicAdSenseConfig): void {
   for (const listener of listeners) {
@@ -47,7 +58,12 @@ export function removeAdSenseScript(): void {
   scriptLoadReady = false;
 }
 
-export function ensureAdSenseScriptLoaded(publisherId: string): void {
+export function ensureAdSenseScriptLoaded(publisherId: string, pathname?: string): void {
+  const activePath = resolveCurrentPath(pathname);
+  if (!isShortLinkAdRoute(activePath)) {
+    removeAdSenseScript();
+    return;
+  }
   if (typeof document === 'undefined' || !isValidAdSensePublisherId(publisherId)) {
     return;
   }
@@ -81,7 +97,6 @@ export function ensureAdSenseScriptLoaded(publisherId: string): void {
     notifyListeners({ ...cachedConfig });
   };
   script.onerror = () => {
-    // Ad blocker or offline preview — fail gracefully without breaking UI
     scriptLoadFailed = true;
     scriptLoadReady = false;
     notifyListeners({ ...cachedConfig });
@@ -90,7 +105,8 @@ export function ensureAdSenseScriptLoaded(publisherId: string): void {
   document.head.appendChild(script);
 }
 
-export async function refreshAdSenseConfig(): Promise<PublicAdSenseConfig> {
+export async function refreshAdSenseConfig(pathname?: string): Promise<PublicAdSenseConfig> {
+  const activePath = resolveCurrentPath(pathname);
   fetchPromise = fetch('/api/public/adsense', { credentials: 'include' })
     .then(async (res) => {
       if (!res.ok) return EMPTY_ADSENSE_CONFIG;
@@ -104,8 +120,12 @@ export async function refreshAdSenseConfig(): Promise<PublicAdSenseConfig> {
     .then((cfg) => {
       cachedConfig = cfg;
       configLoaded = true;
-      if (cfg.enabled && isValidAdSensePublisherId(cfg.publisherId)) {
-        ensureAdSenseScriptLoaded(cfg.publisherId);
+      if (
+        isShortLinkAdRoute(activePath) &&
+        cfg.enabled &&
+        isValidAdSensePublisherId(cfg.publisherId)
+      ) {
+        ensureAdSenseScriptLoaded(cfg.publisherId, activePath);
       } else {
         removeAdSenseScript();
       }
@@ -116,16 +136,23 @@ export async function refreshAdSenseConfig(): Promise<PublicAdSenseConfig> {
   return fetchPromise;
 }
 
-export function usePublicAdSenseConfig(): {
+export function usePublicAdSenseConfig(pathname?: string): {
   config: PublicAdSenseConfig;
   loaded: boolean;
   scriptFailed: boolean;
   scriptReady: boolean;
 } {
+  const activePath = resolveCurrentPath(pathname);
+  const routeAllowed = isShortLinkAdRoute(activePath);
   const [config, setConfig] = useState<PublicAdSenseConfig>(cachedConfig);
   const [loaded, setLoaded] = useState<boolean>(configLoaded);
 
   useEffect(() => {
+    if (!routeAllowed) {
+      removeAdSenseScript();
+      return;
+    }
+
     const handler = (next: PublicAdSenseConfig) => {
       setConfig(next);
       setLoaded(true);
@@ -133,25 +160,32 @@ export function usePublicAdSenseConfig(): {
     listeners.add(handler);
 
     if (!configLoaded && !fetchPromise) {
-      void refreshAdSenseConfig();
+      void refreshAdSenseConfig(activePath);
     } else if (fetchPromise) {
-      void fetchPromise.then(() => {
+      void fetchPromise.then((cfg) => {
         setConfig(cachedConfig);
         setLoaded(true);
+        if (cfg.enabled && isValidAdSensePublisherId(cfg.publisherId)) {
+          ensureAdSenseScriptLoaded(cfg.publisherId, activePath);
+        } else {
+          removeAdSenseScript();
+        }
       });
     } else if (cachedConfig.enabled && isValidAdSensePublisherId(cachedConfig.publisherId)) {
-      ensureAdSenseScriptLoaded(cachedConfig.publisherId);
+      ensureAdSenseScriptLoaded(cachedConfig.publisherId, activePath);
+    } else {
+      removeAdSenseScript();
     }
 
     return () => {
       listeners.delete(handler);
     };
-  }, []);
+  }, [activePath, routeAllowed]);
 
   return {
-    config,
-    loaded,
-    scriptFailed: scriptLoadFailed,
-    scriptReady: scriptLoadReady,
+    config: routeAllowed ? config : EMPTY_ADSENSE_CONFIG,
+    loaded: routeAllowed ? loaded : false,
+    scriptFailed: routeAllowed ? scriptLoadFailed : false,
+    scriptReady: routeAllowed ? scriptLoadReady : false,
   };
 }

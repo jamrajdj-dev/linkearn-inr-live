@@ -458,14 +458,16 @@ test('Self-service password change, Google-synced first password setup, admin 1-
   }
 });
 
-test('Site-wide ad placements, html_embed validation, and homepage earning/brand controls', () => {
+test('Short-link ad placements, html_embed validation, and linkearn.qd.je domain/brand controls', () => {
   const { dir, store } = createTempVault();
   try {
-    // 1. Default homepage daily earning highlight & branding update
+    // 1. Default homepage daily earning highlight, canonical domain & branding update
     assert.equal(store.getWebsiteSettings().dailyEarningHighlight, 'Up to ₹3,000/day');
+    assert.equal(store.getWebsiteSettings().siteDomain, 'linkearn.qd.je');
     const updatedBrand = store.updateWebsiteSettings(
       {
         siteName: 'VoltLinks',
+        siteDomain: 'https://VoltLinks.qd.je/',
         heroHeadline: 'Shorten links and earn daily INR.',
         dailyEarningHighlight: 'Up to ₹3,500/day',
         logoUrl: '/api/public/brand-asset/brand_1234.png',
@@ -474,6 +476,7 @@ test('Site-wide ad placements, html_embed validation, and homepage earning/brand
       'admin@linkearn.in'
     );
     assert.equal(updatedBrand.siteName, 'VoltLinks');
+    assert.equal(updatedBrand.siteDomain, 'voltlinks.qd.je');
     assert.equal(updatedBrand.heroHeadline, 'Shorten links and earn daily INR.');
     assert.equal(updatedBrand.dailyEarningHighlight, 'Up to ₹3,500/day');
     assert.equal(updatedBrand.logoUrl, '/api/public/brand-asset/brand_1234.png');
@@ -484,35 +487,38 @@ test('Site-wide ad placements, html_embed validation, and homepage earning/brand
         title: 'Broken Embed',
         adType: 'html_embed',
         customHtml: '   ',
-        placements: ['home_mid'],
+        placements: ['redirect_steps'],
       },
       'adm_1',
       'admin@linkearn.in'
     );
     assert.equal(badEmbed.ok, false);
 
-    // 3. Create valid multi-placement html_embed & image_banner ads
+    // 3. Create valid html_embed ad and ensure general website placements remain blocked
     const htmlAd = store.upsertRedirectAd(
       {
-        title: 'Homepage Partner Banner',
+        title: 'Short-Link Partner Banner',
         adType: 'html_embed',
         customHtml: '<div data-ad="1"><a href="https://partner.example">Visit</a></div>',
-        placements: ['home_mid', 'user_dashboard', 'global_footer'],
+        placements: ['home_mid', 'user_dashboard', 'global_footer', 'redirect_steps', 'final_page'],
         active: true,
       },
       'adm_1',
       'admin@linkearn.in'
     );
     assert.equal(htmlAd.ok, true);
-    assert.deepEqual(
-      store.listPublicAdsForPlacement('home_mid').map((a) => a.adId),
-      [htmlAd.ad!.adId]
-    );
-    assert.deepEqual(
-      store.listPublicAdsForPlacement('user_dashboard').map((a) => a.adId),
-      [htmlAd.ad!.adId]
-    );
+    assert.equal(store.listPublicAdsForPlacement('home_mid').length, 0);
+    assert.equal(store.listPublicAdsForPlacement('user_dashboard').length, 0);
+    assert.equal(store.listPublicAdsForPlacement('global_footer').length, 0);
     assert.equal(store.listPublicAdsForPlacement('public_pages').length, 0);
+    assert.deepEqual(
+      store.listPublicAdsForPlacement('redirect_steps').map((a) => a.adId),
+      [htmlAd.ad!.adId]
+    );
+    assert.deepEqual(
+      store.listPublicAdsForPlacement('final_page').map((a) => a.adId),
+      [htmlAd.ad!.adId]
+    );
 
     // 4. Impression & click counters persist
     store.recordAdImpression(htmlAd.ad!.adId);
@@ -913,4 +919,79 @@ test('seedDefaultAdSenseIfUnset seeds default ca-pub-1456212294349191 when unset
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('seedDefaultPartnerAdsIfUnset seeds the 4 partner ads, supports multi-ad steps/final page, and preserves admin edits/deletions across reloads', () => {
+  const { dir, store } = createTempVault();
+  try {
+    const firstSeed = store.seedDefaultPartnerAdsIfUnset();
+    assert.equal(firstSeed, true);
+
+    const allAds = store.listRedirectAds();
+    assert.equal(allAds.length, 4);
+    assert.equal(
+      allAds.some((a) => a.targetUrl === 'https://araplhn.org/4/102930d4d01b94725e9fbc961c00d82e'),
+      true
+    );
+    assert.equal(
+      allAds.some((a) => (a.customHtml || '').includes('https://abscloud.org/1/972e32886ca3f8545dbaf2dd2684b8c7')),
+      true
+    );
+    assert.equal(
+      allAds.some((a) => (a.customHtml || '').includes('https://bauval.org/14/9c6b1d397c7c12c1adeeeb6d11ac453a')),
+      true
+    );
+    assert.equal(
+      allAds.some((a) => (a.customHtml || '').includes('container-79eeb45f0d7aa9e99d83c9a9b74c5229')),
+      true
+    );
+
+    assert.equal(store.listPublicAdsForPlacement('home_mid').length, 0);
+    assert.equal(store.listPublicAdsForPlacement('redirect_steps').length, 4);
+    assert.equal(store.listPublicAdsForPlacement('final_page').length, 4);
+    assert.equal(store.getAdsForStep(1).length, 4);
+    assert.equal(store.getAdsForFinalPage().length, 4);
+
+    // Reject dangerous object/javascript script src embeds
+    const badScript = store.upsertRedirectAd(
+      {
+        title: 'Bad Script',
+        adType: 'html_embed',
+        customHtml: '<script src="javascript:alert(1)"></script>',
+        placements: ['redirect_steps'],
+      },
+      'adm1',
+      'admin@linkearn.in'
+    );
+    assert.equal(badScript.ok, false);
+
+    // Admin edits one ad and deletes another -> restart must NOT overwrite or re-seed deleted ad
+    const edited = store.upsertRedirectAd(
+      {
+        adId: 'rad_seed_abscloud_zone1',
+        title: 'AbsCloud Updated Zone',
+        adType: 'html_embed',
+        customHtml: '<script data-cfasync="false" src="https://abscloud.org/1/updated"></script>',
+        placements: ['redirect_steps', 'final_page'],
+        active: false,
+      },
+      'adm1',
+      'admin@linkearn.in'
+    );
+    assert.equal(edited.ok, true);
+    assert.equal(store.deleteRedirectAd('rad_seed_bauval_zone14', 'adm1', 'admin@linkearn.in'), true);
+
+    const reloaded = new VaultStore(dir);
+    assert.equal(reloaded.seedDefaultPartnerAdsIfUnset(), false);
+    assert.equal(reloaded.listRedirectAds().length, 3);
+    assert.equal(reloaded.listPublicAdsForPlacement('home_mid').length, 0);
+    assert.equal(reloaded.listPublicAdsForPlacement('redirect_steps').length, 2);
+    assert.equal(reloaded.listPublicAdsForPlacement('final_page').length, 2);
+    const updatedZone1 = reloaded.listRedirectAds().find((a) => a.adId === 'rad_seed_abscloud_zone1');
+    assert.equal(updatedZone1?.title, 'AbsCloud Updated Zone');
+    assert.equal(updatedZone1?.active, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 

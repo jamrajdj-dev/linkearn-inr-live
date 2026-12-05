@@ -287,6 +287,7 @@ export interface BlockedDomain {
 
 export interface AdminSettings {
   siteName: string;
+  siteDomain?: string;
   tagline?: string;
   heroHeadline?: string;
   heroSubtitle?: string;

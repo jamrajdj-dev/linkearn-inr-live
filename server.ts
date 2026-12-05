@@ -82,7 +82,13 @@ import {
   applyAdSenseScriptToHtml,
   DEFAULT_ADSENSE_PUBLISHER_ID,
 } from './src/lib/core/adsenseHtml.ts';
-import type { SiteAdPlacement, UploadedFileRecord } from './src/types/linkearn.ts';
+import {
+  DEFAULT_SITE_DOMAIN,
+  isShortLinkAdRoute,
+  isShortLinkSiteAdPlacement,
+  normalizeSiteDomain,
+} from './src/lib/core/adRouteGuard.ts';
+import type { UploadedFileRecord } from './src/types/linkearn.ts';
 
 if (!getApps().length && firebaseConfig.projectId) {
   initializeApp({ projectId: firebaseConfig.projectId });
@@ -92,6 +98,7 @@ const adminAuth = getAuth();
 const redirectEngine = new RedirectEngine();
 const vault = new VaultStore();
 vault.seedDefaultAdSenseIfUnset(DEFAULT_ADSENSE_PUBLISHER_ID);
+vault.seedDefaultPartnerAdsIfUnset();
 vault.seedGoogleAuthIfUnconfigured(
   process.env.GOOGLE_OAUTH_CLIENT_ID,
   process.env.GOOGLE_OAUTH_CLIENT_SECRET,
@@ -581,19 +588,13 @@ async function startServer() {
     });
   });
 
-  const SITE_AD_PLACEMENTS = new Set<SiteAdPlacement>([
-    'home_mid',
-    'public_pages',
-    'user_dashboard',
-    'global_footer',
-    'redirect_steps',
-    'final_page',
-  ]);
-
   app.get('/api/public/ads', (req, res) => {
-    const rawPlacement = String(req.query.placement || '').trim() as SiteAdPlacement;
-    const placement = SITE_AD_PLACEMENTS.has(rawPlacement) ? rawPlacement : undefined;
-    const ads = vault.listPublicAdsForPlacement(placement);
+    const rawPlacement = String(req.query.placement || '').trim();
+    if (!isShortLinkSiteAdPlacement(rawPlacement)) {
+      res.json({ ok: true, ads: [] });
+      return;
+    }
+    const ads = vault.listPublicAdsForPlacement(rawPlacement);
     res.json({ ok: true, ads });
   });
 
@@ -798,10 +799,27 @@ async function startServer() {
     res.type('text/plain').send('# LinkEarn ads.txt — configure Google AdSense in Admin -> Google AdSense\n');
   });
 
+  const getCanonicalSiteBaseUrl = (req: express.Request): string => {
+    const rawConfiguredDomain = vault.getWebsiteSettings().siteDomain;
+    const domain = normalizeSiteDomain(rawConfiguredDomain, DEFAULT_SITE_DOMAIN);
+    if (domain) {
+      return `https://${domain}`;
+    }
+    const envUrl = process.env.APP_URL?.trim().replace(/\/$/, '');
+    if (envUrl) {
+      return envUrl;
+    }
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000')
+      .split(',')[0]
+      .trim();
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+    return `${proto}://${host}`;
+  };
+
   app.get('/sitemap.xml', (req, res) => {
-    const base =
-      process.env.APP_URL?.replace(/\/$/, '') ||
-      `${req.protocol}://${req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000'}`;
+    const base = getCanonicalSiteBaseUrl(req);
     const urls = [
       '/',
       '/about',
@@ -824,9 +842,7 @@ async function startServer() {
   });
 
   app.get('/robots.txt', (req, res) => {
-    const base =
-      process.env.APP_URL?.replace(/\/$/, '') ||
-      `${req.protocol}://${req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000'}`;
+    const base = getCanonicalSiteBaseUrl(req);
     res
       .type('text/plain')
       .send(
@@ -1775,9 +1791,12 @@ async function startServer() {
       return;
     }
 
-    const ad = vault.getAdForStep(state.stepConfig.stepNumber, state.stepConfig);
-    if (ad && !session.adImpressionsRecordedSteps.includes(state.stepConfig.stepNumber)) {
-      vault.recordAdImpression(ad.adId);
+    const ads = vault.getAdsForStep(state.stepConfig.stepNumber, state.stepConfig);
+    const ad = ads[0] || null;
+    if (ads.length > 0 && !session.adImpressionsRecordedSteps.includes(state.stepConfig.stepNumber)) {
+      for (const item of ads) {
+        vault.recordAdImpression(item.adId);
+      }
       session.adImpressionsRecordedSteps.push(state.stepConfig.stepNumber);
       vault.saveRedirectFlowSession(session);
     }
@@ -1796,6 +1815,7 @@ async function startServer() {
       completedSteps: session.completedSteps,
       remainingSeconds: state.remainingSeconds ?? 0,
       ad,
+      ads,
     });
   });
 
@@ -1876,9 +1896,12 @@ async function startServer() {
     }
 
     const finalConfig = vault.getFinalDownloadConfig();
-    const ad = vault.getAdForFinalPage(finalConfig);
-    if (ad && !session.adImpressionsRecordedSteps.includes(0)) {
-      vault.recordAdImpression(ad.adId);
+    const ads = vault.getAdsForFinalPage(finalConfig);
+    const ad = ads[0] || null;
+    if (ads.length > 0 && !session.adImpressionsRecordedSteps.includes(0)) {
+      for (const item of ads) {
+        vault.recordAdImpression(item.adId);
+      }
       session.adImpressionsRecordedSteps.push(0);
     }
 
@@ -1931,6 +1954,7 @@ async function startServer() {
         shortCode,
         finalConfig,
         ad,
+        ads,
         file: {
           fileId: file.fileId,
           fileName: file.originalName || file.sanitizedName,
@@ -1960,6 +1984,7 @@ async function startServer() {
       shortCode,
       finalConfig,
       ad,
+      ads,
       destination: {
         title: session.title,
         destinationUrl: session.destinationUrl,
@@ -4207,7 +4232,9 @@ async function startServer() {
         process.env.APP_URL?.trim() ||
         (forwardedHost ? `${forwardedProto}://${forwardedHost}` : undefined);
       const brandedHtml = applyBrandHeadToHtml(rawHtml, vault.getWebsiteSettings(), requestOrigin);
-      const renderedHtml = applyAdSenseScriptToHtml(brandedHtml, vault.getPublicAdSenseConfig());
+      const renderedHtml = isShortLinkAdRoute(req.path)
+        ? applyAdSenseScriptToHtml(brandedHtml, vault.getPublicAdSenseConfig())
+        : applyAdSenseScriptToHtml(brandedHtml, { enabled: false, publisherId: '' });
       res.type('html').send(renderedHtml);
     });
   }

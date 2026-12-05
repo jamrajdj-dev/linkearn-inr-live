@@ -135,6 +135,49 @@ test('runVaultMigrations v17 upgrades legacy Picsart URL to /assets/linkearn-log
   assert.equal(customLogoState.websiteSettings.logoUrl, 'https://cdn.example.com/custom-logo.png');
 });
 
+test('runVaultMigrations v19 upgrades white-box screenshot ibb.co logo & favicon URLs while preserving custom admin assets', () => {
+  const screenshotLogoState = {
+    schemaVersion: 18,
+    appliedMigrations: [],
+    adminSetupLocked: true,
+    adminAccounts: [],
+    websiteSettings: {
+      logoUrl: 'https://i.ibb.co/1tWp9BL4/Screenshot-20261203-224940.webp',
+      faviconUrl: 'https://i.ibb.co/MDp4vkKj/Screenshot-20261203-232746.webp',
+    },
+  } as unknown as VaultDatabaseState;
+
+  runVaultMigrations(screenshotLogoState);
+  assert.equal(screenshotLogoState.websiteSettings.logoUrl, '/assets/linkearn-logo.png');
+  assert.equal(screenshotLogoState.websiteSettings.faviconUrl, '/assets/linkearn-icon.png');
+
+  const customAssetState = {
+    schemaVersion: 18,
+    appliedMigrations: [],
+    adminSetupLocked: true,
+    adminAccounts: [],
+    websiteSettings: {
+      logoUrl: '/api/public/brand-asset/brand_custom_1.png',
+      faviconUrl: '/api/public/brand-asset/brand_custom_icon.png',
+    },
+  } as unknown as VaultDatabaseState;
+
+  runVaultMigrations(customAssetState);
+  assert.equal(customAssetState.websiteSettings.logoUrl, '/api/public/brand-asset/brand_custom_1.png');
+  assert.equal(
+    customAssetState.websiteSettings.faviconUrl,
+    '/api/public/brand-asset/brand_custom_icon.png'
+  );
+});
+
+test('isLegacyBrandUrl identifies deprecated ibb.co screenshot URLs while ignoring custom CDNs', async () => {
+  const { isLegacyBrandUrl } = await import('../lib/core/brandLogoValidator');
+  assert.equal(isLegacyBrandUrl('https://i.ibb.co/1tWp9BL4/Screenshot-20261203-224940.webp'), true);
+  assert.equal(isLegacyBrandUrl('https://i.ibb.co/MDp4vkKj/Screenshot-20261203-232746.webp'), true);
+  assert.equal(isLegacyBrandUrl('/assets/linkearn-logo.png'), false);
+  assert.equal(isLegacyBrandUrl('https://cdn.example.com/custom-brand.png'), false);
+});
+
 test('validateIntegrationPayload validates required public fields, URLs, and secret lengths', () => {
   const unsupported = validateIntegrationPayload({
     providerId: 'unknown_provider',

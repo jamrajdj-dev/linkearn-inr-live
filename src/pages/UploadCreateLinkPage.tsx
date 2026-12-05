@@ -22,7 +22,6 @@ import { formatBytes } from '../lib/core/fileValidator';
 import { formatDurationSeconds, shareShortLink } from '../lib/core/shareUtils';
 import { AppLink } from '../lib/router';
 import { MotionCard } from '../components/PageMotion';
-import { GoogleAdSenseSlot } from '../components/GoogleAdSenseSlot';
 import { LiveCpmBanner } from '../components/LiveCpmBanner';
 import { useToast } from '../components/ToastProvider';
 import type { UploadedFileRecord } from '../types/linkearn';
@@ -642,8 +641,6 @@ export function UploadCreateLinkPage() {
           </div>
         )}
       </MotionCard>
-
-      <GoogleAdSenseSlot placement="upload_page" />
 
       {/* Recent Uploads Table */}
       <MotionCard delay={0.14} className="bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl overflow-hidden">

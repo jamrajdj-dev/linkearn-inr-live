@@ -8,6 +8,8 @@ export const DEFAULT_BRAND_ICON_URL = '/assets/linkearn-icon.png';
 export const LEGACY_BRAND_LOGO_URLS = [
   'https://i.ibb.co/wNXsQkK8/Picsart-26-11-24-21-07-53-933.webp',
   'https://i.ibb.co/6R7jnVmm/Screenshot-20261202-222935.webp',
+  'https://i.ibb.co/1tWp9BL4/Screenshot-20261203-224940.webp',
+  'https://i.ibb.co/MDp4vkKj/Screenshot-20261203-232746.webp',
 ] as const;
 
 export function inferFaviconMimeType(logoUrl?: string): string {

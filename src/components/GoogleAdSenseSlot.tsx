@@ -4,6 +4,8 @@ import {
   isValidAdSenseSlotId,
   usePublicAdSenseConfig,
 } from '../lib/adsenseManager';
+import { isShortLinkAdRoute, isShortLinkAdSensePlacement } from '../lib/core/adRouteGuard';
+import { useRouter } from '../lib/router';
 import type { AdSensePlacementKey } from '../types/linkearn';
 
 declare global {
@@ -23,7 +25,9 @@ export function GoogleAdSenseSlot({
   darkSurface?: boolean;
   className?: string;
 }) {
-  const { config, loaded, scriptFailed } = usePublicAdSenseConfig();
+  const { pathname } = useRouter();
+  const routeAllowed = isShortLinkAdRoute(pathname) && isShortLinkAdSensePlacement(placement);
+  const { config, loaded, scriptFailed } = usePublicAdSenseConfig(pathname);
   const unitRef = useRef<HTMLModElement | null>(null);
   const pushedKeyRef = useRef<string>('');
   const [unfilled, setUnfilled] = useState(false);
@@ -37,6 +41,7 @@ export function GoogleAdSenseSlot({
 
   const placementCfg = config.placements?.[placement];
   const isRenderable =
+    routeAllowed &&
     loaded &&
     !scriptFailed &&
     config.enabled &&

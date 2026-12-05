@@ -331,7 +331,7 @@ export function SupportPage() {
               )}
 
               <a
-                href={`mailto:${settings.supportEmail || 'support@linkearn.in'}`}
+                href={`mailto:${settings.supportEmail || 'support@linkearn.qd.je'}`}
                 className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-[#120e1f] border border-slate-200 dark:border-[#2a2342] hover:border-[#8a2be2] transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -339,7 +339,7 @@ export function SupportPage() {
                   <div className="min-w-0">
                     <p className="font-semibold text-slate-900 dark:text-[#f5f7ff]">Email Inquiries</p>
                     <p className="text-[11px] font-mono text-slate-500 dark:text-[#8b849b] truncate">
-                      {settings.supportEmail || 'support@linkearn.in'}
+                      {settings.supportEmail || 'support@linkearn.qd.je'}
                     </p>
                   </div>
                 </div>

@@ -389,7 +389,7 @@ export function ContactPage() {
       <div>
         <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white">Contact Us</h1>
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-          Direct support email: <span className="font-mono">{settings.supportEmail || 'support@linkearn.in'}</span>
+          Direct support email: <span className="font-mono">{settings.supportEmail || 'support@linkearn.qd.je'}</span>
         </p>
       </div>
 

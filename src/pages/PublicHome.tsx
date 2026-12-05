@@ -17,7 +17,6 @@ import { useI18n } from '../lib/core/i18n';
 import { formatINR, getCurrencyMeta } from '../lib/core/economics';
 import { AppLink, useRouter } from '../lib/router';
 import { BrandLogo } from '../components/BrandLogo';
-import { GoogleAdSenseSlot } from '../components/GoogleAdSenseSlot';
 import { LiveCpmBanner } from '../components/LiveCpmBanner';
 import {
   AnimatedTabPanel,
@@ -27,7 +26,6 @@ import {
   StaggerGrid,
   StaggerItem,
 } from '../components/PageMotion';
-import { SiteAdSlot } from '../components/SiteAdSlot';
 import { useToast } from '../components/ToastProvider';
 
 interface PublicStats {
@@ -416,10 +414,6 @@ export function PublicHome() {
             </div>
           </StaggerItem>
         </StaggerGrid>
-
-        {/* Admin-Managed Homepage Advertisement Slot */}
-        <SiteAdSlot placement="home_mid" className="mt-8" />
-        <GoogleAdSenseSlot placement="homepage" className="mt-6" />
       </section>
 
       {/* Sleek 3-Step Animated Workflow */}

@@ -69,7 +69,13 @@ import {
   type UpiProviderApp,
 } from '../lib/core/accountValidators.ts';
 import { validateGoogleOAuthRedirectUri } from '../lib/core/googleOAuthConfig.ts';
-import { isValidBrandLogoUrl } from '../lib/core/brandLogoValidator.ts';
+import { isLegacyBrandUrl, isValidBrandLogoUrl } from '../lib/core/brandLogoValidator.ts';
+import {
+  DEFAULT_SITE_DOMAIN,
+  filterShortLinkPlacements,
+  isShortLinkSiteAdPlacement,
+  normalizeSiteDomain,
+} from '../lib/core/adRouteGuard.ts';
 import {
   CURRENT_VAULT_SCHEMA_VERSION,
   runVaultMigrations,
@@ -174,6 +180,7 @@ export interface ServerStorageSettings {
 
 export interface ServerWebsiteSettings {
   siteName: string;
+  siteDomain: string;
   tagline: string;
   heroHeadline: string;
   heroSubtitle: string;
@@ -450,6 +457,7 @@ export interface VaultDatabaseState {
   redirectStepConfigs: RedirectStepConfig[];
   finalDownloadConfig: FinalDownloadPageConfig;
   redirectAds: RedirectAdvertisement[];
+  defaultPartnerAdsSeeded?: boolean;
   redirectVisitLogs: RedirectVisitLog[];
   redirectFlowSessions: StoredRedirectFlowSession[];
   storageSettings: ServerStorageSettings;
@@ -599,6 +607,7 @@ function createInitialState(): VaultDatabaseState {
     redirectStepConfigs: normalizeStepConfigs(DEFAULT_REDIRECT_STEP_CONFIGS),
     finalDownloadConfig: { ...DEFAULT_FINAL_DOWNLOAD_CONFIG },
     redirectAds: [],
+    defaultPartnerAdsSeeded: false,
     redirectVisitLogs: [],
     redirectFlowSessions: [],
     storageSettings: {
@@ -610,6 +619,7 @@ function createInitialState(): VaultDatabaseState {
     },
     websiteSettings: {
       siteName: 'LinkEarn',
+      siteDomain: DEFAULT_SITE_DOMAIN,
       tagline: 'Shorten • Share • Earn',
       heroHeadline: 'Turn links and permitted files into instant INR revenue.',
       heroSubtitle:
@@ -754,6 +764,7 @@ export class VaultStore {
           ...(parsed.finalDownloadConfig || {}),
         },
         redirectAds: Array.isArray(parsed.redirectAds) ? parsed.redirectAds : [],
+        defaultPartnerAdsSeeded: Boolean(parsed.defaultPartnerAdsSeeded),
         redirectVisitLogs: Array.isArray(parsed.redirectVisitLogs) ? parsed.redirectVisitLogs : [],
         redirectFlowSessions: Array.isArray(parsed.redirectFlowSessions)
           ? parsed.redirectFlowSessions
@@ -2109,7 +2120,10 @@ export class VaultStore {
   }
 
   getWebsiteSettings(): ServerWebsiteSettings {
-    return { ...this.state.websiteSettings };
+    return {
+      ...this.state.websiteSettings,
+      siteDomain: normalizeSiteDomain(this.state.websiteSettings.siteDomain, DEFAULT_SITE_DOMAIN),
+    };
   }
 
   updateWebsiteSettings(
@@ -2120,6 +2134,12 @@ export class VaultStore {
     const sanitized: Partial<ServerWebsiteSettings> = { ...partial };
     if (typeof sanitized.siteName === 'string') {
       sanitized.siteName = sanitized.siteName.trim().slice(0, 80) || this.state.websiteSettings.siteName;
+    }
+    if (typeof sanitized.siteDomain === 'string') {
+      sanitized.siteDomain = normalizeSiteDomain(
+        sanitized.siteDomain,
+        this.state.websiteSettings.siteDomain || DEFAULT_SITE_DOMAIN
+      );
     }
     if (typeof sanitized.tagline === 'string') {
       sanitized.tagline = sanitized.tagline.trim().slice(0, 140);
@@ -2261,11 +2281,12 @@ export class VaultStore {
 
   seedBrandLogoIfDefault(envLogoUrl?: string): boolean {
     const clean = String(envLogoUrl || '').trim();
-    if (!clean || !isValidBrandLogoUrl(clean)) {
+    if (!clean || isLegacyBrandUrl(clean) || !isValidBrandLogoUrl(clean)) {
       return false;
     }
     const currentLogo = String(this.state.websiteSettings.logoUrl || '').trim();
-    const isUsingDefault = !currentLogo || currentLogo === DEFAULT_BRAND_LOGO_URL;
+    const isUsingDefault =
+      !currentLogo || currentLogo === DEFAULT_BRAND_LOGO_URL || isLegacyBrandUrl(currentLogo);
     if (!isUsingDefault || currentLogo === clean) {
       return false;
     }
@@ -2276,11 +2297,12 @@ export class VaultStore {
 
   seedBrandFaviconIfDefault(envFaviconUrl?: string): boolean {
     const clean = String(envFaviconUrl || '').trim();
-    if (!clean || !isValidBrandLogoUrl(clean)) {
+    if (!clean || isLegacyBrandUrl(clean) || !isValidBrandLogoUrl(clean)) {
       return false;
     }
     const currentFavicon = String(this.state.websiteSettings.faviconUrl || '').trim();
-    const isUsingDefault = !currentFavicon || currentFavicon === DEFAULT_BRAND_ICON_URL;
+    const isUsingDefault =
+      !currentFavicon || currentFavicon === DEFAULT_BRAND_ICON_URL || isLegacyBrandUrl(currentFavicon);
     if (!isUsingDefault || currentFavicon === clean) {
       return false;
     }
@@ -5434,16 +5456,8 @@ export class VaultStore {
   }
 
   private normalizeAdPlacements(ad: RedirectAdvertisement): SiteAdPlacement[] {
-    const validSet = new Set<SiteAdPlacement>([
-      'home_mid',
-      'public_pages',
-      'user_dashboard',
-      'global_footer',
-      'redirect_steps',
-      'final_page',
-    ]);
-    const raw = Array.isArray(ad.placements) ? ad.placements.filter((p): p is SiteAdPlacement => validSet.has(p)) : [];
-    const set = new Set<SiteAdPlacement>(raw);
+    const filtered = filterShortLinkPlacements(ad.placements);
+    const set = new Set<SiteAdPlacement>(filtered);
     if (Array.isArray(ad.assignedSteps) && ad.assignedSteps.length > 0) {
       set.add('redirect_steps');
     }
@@ -5463,29 +5477,163 @@ export class VaultStore {
   }
 
   listPublicAdsForPlacement(placement?: SiteAdPlacement): RedirectAdvertisement[] {
+    if (!placement || !isShortLinkSiteAdPlacement(placement)) {
+      return [];
+    }
     const active = this.listRedirectAds(true);
-    if (!placement) return active;
     return active.filter((a) => (a.placements || []).includes(placement));
   }
 
-  getAdForStep(stepNumber: number, stepConfig?: RedirectStepConfig): RedirectAdvertisement | null {
+  getAdsForStep(stepNumber: number, stepConfig?: RedirectStepConfig): RedirectAdvertisement[] {
     const activeAds = this.listRedirectAds(true);
+    const matches: RedirectAdvertisement[] = [];
+    const seen = new Set<string>();
+    const pushIfNew = (ad: RedirectAdvertisement | undefined) => {
+      if (!ad || seen.has(ad.adId)) return;
+      seen.add(ad.adId);
+      matches.push(ad);
+    };
+
     if (stepConfig?.adId) {
-      const explicit = activeAds.find((a) => a.adId === stepConfig.adId);
-      if (explicit) return explicit;
+      pushIfNew(activeAds.find((a) => a.adId === stepConfig.adId));
     }
-    return activeAds.find((a) => Array.isArray(a.assignedSteps) && a.assignedSteps.includes(stepNumber)) || null;
+    for (const ad of activeAds) {
+      if (Array.isArray(ad.assignedSteps) && ad.assignedSteps.includes(stepNumber)) {
+        pushIfNew(ad);
+      }
+    }
+    return matches;
+  }
+
+  getAdForStep(stepNumber: number, stepConfig?: RedirectStepConfig): RedirectAdvertisement | null {
+    return this.getAdsForStep(stepNumber, stepConfig)[0] || null;
+  }
+
+  getAdsForFinalPage(finalConfig?: FinalDownloadPageConfig): RedirectAdvertisement[] {
+    const activeAds = this.listRedirectAds(true);
+    const matches: RedirectAdvertisement[] = [];
+    const seen = new Set<string>();
+    const pushIfNew = (ad: RedirectAdvertisement | undefined) => {
+      if (!ad || seen.has(ad.adId)) return;
+      seen.add(ad.adId);
+      matches.push(ad);
+    };
+
+    if (finalConfig?.adId) {
+      pushIfNew(activeAds.find((a) => a.adId === finalConfig.adId));
+    }
+    for (const ad of activeAds) {
+      if (ad.showOnFinalPage || (ad.placements || []).includes('final_page')) {
+        pushIfNew(ad);
+      }
+    }
+    return matches;
   }
 
   getAdForFinalPage(finalConfig?: FinalDownloadPageConfig): RedirectAdvertisement | null {
-    const activeAds = this.listRedirectAds(true);
-    if (finalConfig?.adId) {
-      const explicit = activeAds.find((a) => a.adId === finalConfig.adId);
-      if (explicit) return explicit;
+    return this.getAdsForFinalPage(finalConfig)[0] || null;
+  }
+
+  seedDefaultPartnerAdsIfUnset(): boolean {
+    if (this.state.defaultPartnerAdsSeeded) {
+      return false;
     }
-    return (
-      activeAds.find((a) => a.showOnFinalPage || (a.placements || []).includes('final_page')) || null
-    );
+    const existingIds = new Set(this.state.redirectAds.map((a) => a.adId));
+    const now = new Date().toISOString();
+    const defaultPlacements: SiteAdPlacement[] = ['redirect_steps', 'final_page'];
+    const allSteps = [1, 2, 3, 4, 5, 6, 7, 8];
+
+    const seeds: RedirectAdvertisement[] = [
+      {
+        adId: 'rad_seed_araplhn_direct',
+        title: 'Partner Direct Promotion (araplhn.org)',
+        adType: 'sponsor_card',
+        placements: [...defaultPlacements],
+        placementLabel: 'Sponsored Partner',
+        headline: 'Featured Partner Offer',
+        bodyText: 'Explore verified partner deals and sponsor resources.',
+        ctaText: 'Open Offer',
+        targetUrl: 'https://araplhn.org/4/102930d4d01b94725e9fbc961c00d82e',
+        badgeText: 'Sponsored',
+        active: true,
+        assignedSteps: [...allSteps],
+        showOnFinalPage: true,
+        impressions: 0,
+        clicks: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        adId: 'rad_seed_abscloud_zone1',
+        title: 'AbsCloud Ad Script (Zone 1)',
+        adType: 'html_embed',
+        placements: [...defaultPlacements],
+        placementLabel: 'Partner Ad Tag',
+        headline: 'AbsCloud Ad Script (Zone 1)',
+        bodyText: '',
+        ctaText: 'Visit Partner',
+        targetUrl: '',
+        customHtml: '<script data-cfasync="false" src="https://abscloud.org/1/972e32886ca3f8545dbaf2dd2684b8c7"></script>',
+        badgeText: 'Ad',
+        active: true,
+        assignedSteps: [...allSteps],
+        showOnFinalPage: true,
+        impressions: 0,
+        clicks: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        adId: 'rad_seed_bauval_zone14',
+        title: 'Bauval Ad Script (Zone 14)',
+        adType: 'html_embed',
+        placements: [...defaultPlacements],
+        placementLabel: 'Partner Ad Tag',
+        headline: 'Bauval Ad Script (Zone 14)',
+        bodyText: '',
+        ctaText: 'Visit Partner',
+        targetUrl: '',
+        customHtml: '<script data-cfasync="false" src="https://bauval.org/14/9c6b1d397c7c12c1adeeeb6d11ac453a"></script>',
+        badgeText: 'Ad',
+        active: true,
+        assignedSteps: [...allSteps],
+        showOnFinalPage: true,
+        impressions: 0,
+        clicks: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        adId: 'rad_seed_bauval_container21',
+        title: 'Bauval Native Banner (Zone 21)',
+        adType: 'html_embed',
+        placements: [...defaultPlacements],
+        placementLabel: 'Sponsored Banner',
+        headline: 'Bauval Native Banner (Zone 21)',
+        bodyText: '',
+        ctaText: 'Visit Partner',
+        targetUrl: '',
+        customHtml:
+          '<script async fetchpriority="high" data-cfasync="false" src="https://bauval.org/21/79eeb45f0d7aa9e99d83c9a9b74c5229"></script>\n<div id="container-79eeb45f0d7aa9e99d83c9a9b74c5229"></div>',
+        badgeText: 'Sponsored',
+        active: true,
+        assignedSteps: [...allSteps],
+        showOnFinalPage: true,
+        impressions: 0,
+        clicks: 0,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+
+    for (const seed of seeds) {
+      if (!existingIds.has(seed.adId)) {
+        this.state.redirectAds.push(seed);
+      }
+    }
+    this.state.defaultPartnerAdsSeeded = true;
+    this.persist();
+    return true;
   }
 
   upsertRedirectAd(
@@ -5534,6 +5682,12 @@ export class VaultStore {
       if (customHtml.length > 12000) {
         return { ok: false, error: 'Custom ad embed code exceeds 12,000 characters.' };
       }
+      if (/<\s*(?:object|embed|applet|base)\b/i.test(customHtml)) {
+        return { ok: false, error: 'Legacy object, embed, applet, and base tags are not allowed in ad snippets.' };
+      }
+      if (/<script\b[^>]*\bsrc\s*=\s*(?:"\s*(?:javascript|data|vbscript):|'\s*(?:javascript|data|vbscript):|(?:javascript|data|vbscript):)/i.test(customHtml)) {
+        return { ok: false, error: 'Ad script src must use a valid http(s):// or relative URL.' };
+      }
     } else if (headline.length < 2) {
       return { ok: false, error: 'Ad headline must be at least 2 characters.' };
     }
@@ -5553,16 +5707,8 @@ export class VaultStore {
       return { ok: false, error: 'Ad image URL must be a valid http(s) or relative path.' };
     }
 
-    const validPlacementSet = new Set<SiteAdPlacement>([
-      'home_mid',
-      'public_pages',
-      'user_dashboard',
-      'global_footer',
-      'redirect_steps',
-      'final_page',
-    ]);
     const requestedPlacements = Array.isArray(input.placements)
-      ? Array.from(new Set(input.placements.filter((p): p is SiteAdPlacement => validPlacementSet.has(p))))
+      ? filterShortLinkPlacements(input.placements)
       : [];
 
     let assignedSteps = Array.isArray(input.assignedSteps)
@@ -5589,6 +5735,7 @@ export class VaultStore {
     }
     const placements = Array.from(finalPlacementSet);
 
+    this.state.defaultPartnerAdsSeeded = true;
     const now = new Date().toISOString();
     const existing = input.adId
       ? this.state.redirectAds.find((a) => a.adId === input.adId)
@@ -5657,6 +5804,7 @@ export class VaultStore {
   deleteRedirectAd(adId: string, actorId: string, actorEmail: string): boolean {
     const idx = this.state.redirectAds.findIndex((a) => a.adId === adId);
     if (idx === -1) return false;
+    this.state.defaultPartnerAdsSeeded = true;
     const [removed] = this.state.redirectAds.splice(idx, 1);
     for (const step of this.state.redirectStepConfigs) {
       if (step.adId === adId) step.adId = undefined;

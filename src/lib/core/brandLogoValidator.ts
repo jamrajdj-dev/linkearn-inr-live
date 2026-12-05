@@ -188,10 +188,17 @@ export function inferFaviconMimeType(logoUrl: string): string {
 
 export const BUILTIN_BRAND_LOGO_URL = '/assets/linkearn-logo.png';
 export const BUILTIN_BRAND_ICON_URL = '/assets/linkearn-icon.png';
-const LEGACY_BRAND_URLS = new Set([
+export const LEGACY_BRAND_URLS = new Set([
   'https://i.ibb.co/wNXsQkK8/Picsart-26-11-24-21-07-53-933.webp',
   'https://i.ibb.co/6R7jnVmm/Screenshot-20261202-222935.webp',
+  'https://i.ibb.co/1tWp9BL4/Screenshot-20261203-224940.webp',
+  'https://i.ibb.co/MDp4vkKj/Screenshot-20261203-232746.webp',
 ]);
+
+export function isLegacyBrandUrl(url?: string): boolean {
+  const raw = String(url || '').trim();
+  return raw.length > 0 && LEGACY_BRAND_URLS.has(raw);
+}
 
 export function resolveEffectiveLogoUrl(logoUrl?: string): string {
   const raw = String(logoUrl || '').trim();

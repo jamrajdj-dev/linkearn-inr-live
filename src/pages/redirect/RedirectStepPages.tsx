@@ -51,6 +51,7 @@ interface StepPayload {
   completedSteps: number[];
   remainingSeconds: number;
   ad: RedirectAdvertisement | null;
+  ads?: RedirectAdvertisement[];
 }
 
 function getFlowToken(): string {
@@ -257,18 +258,20 @@ function getStepAdSensePlacement(stepNumber: number): AdSensePlacementKey {
 
 function RedirectAdSlot({
   stepNumber,
-  ad,
+  ads,
   darkSurface = false,
 }: {
   stepNumber: number;
-  ad: RedirectAdvertisement | null;
+  ads: RedirectAdvertisement[];
   darkSurface?: boolean;
 }) {
   const adsensePlacement = getStepAdSensePlacement(stepNumber);
 
   return (
     <div className="space-y-4">
-      {ad && <AdUnitCard ad={ad} darkSurface={darkSurface} />}
+      {ads.map((item) => (
+        <AdUnitCard key={item.adId} ad={item} darkSurface={darkSurface} />
+      ))}
       <GoogleAdSenseSlot placement={adsensePlacement} darkSurface={darkSurface} />
     </div>
   );
@@ -418,14 +421,14 @@ function StepScrollInspectionContent({
   shortCode,
   targetType,
   title,
-  ad,
+  ads,
   darkSurface = false,
 }: {
   stepNumber: number;
   shortCode: string;
   targetType: 'url' | 'file';
   title: string;
-  ad: RedirectAdvertisement | null;
+  ads: RedirectAdvertisement[];
   darkSurface?: boolean;
 }) {
   const cardCls = darkSurface
@@ -458,7 +461,7 @@ function StepScrollInspectionContent({
   return (
     <div className="space-y-8">
       {/* Mid-page Admin Partner Ad & Google AdSense Placement (strictly separated from Continue) */}
-      <RedirectAdSlot stepNumber={stepNumber} ad={ad} darkSurface={darkSurface} />
+      <RedirectAdSlot stepNumber={stepNumber} ads={ads} darkSurface={darkSurface} />
 
       {/* Safety & Protocol Review Cards */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -656,6 +659,7 @@ export function RedirectStepRoutePage({ stepNumber }: { stepNumber: number }) {
   }
 
   const { stepConfig, enabledSteps, completedSteps, shortCode, title, ad } = payload;
+  const stepAds = payload.ads && payload.ads.length > 0 ? payload.ads : ad ? [ad] : [];
   const activeIdx = Math.max(
     0,
     enabledSteps.findIndex((s) => s.stepNumber === stepConfig.stepNumber)
@@ -696,11 +700,15 @@ export function RedirectStepRoutePage({ stepNumber }: { stepNumber: number }) {
       } backdrop-blur-md`}
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-        <AppLink href="/" className="flex items-center gap-2.5 font-display text-base font-bold whitespace-nowrap shrink-0">
+        <AppLink
+          href="/"
+          className="flex items-center gap-2.5 font-display text-base font-bold tracking-[0.02em] whitespace-nowrap shrink-0"
+          style={{ fontKerning: 'none' }}
+        >
           <BrandLogo
             logoUrl={settings.logoUrl}
             siteName={settings.siteName || 'LinkEarn'}
-            heightClass="h-8 sm:h-9"
+            heightClass="h-9 sm:h-10"
             forceDark={darkSurface}
           />
           {isBuiltinBrandLockup(settings.logoUrl, settings.siteName || 'LinkEarn') ? (
@@ -810,7 +818,7 @@ export function RedirectStepRoutePage({ stepNumber }: { stepNumber: number }) {
             shortCode={shortCode}
             targetType={payload.targetType}
             title={title}
-            ad={ad}
+            ads={stepAds}
           />
 
           {bottomDock(false)}
@@ -866,7 +874,7 @@ export function RedirectStepRoutePage({ stepNumber }: { stepNumber: number }) {
             shortCode={shortCode}
             targetType={payload.targetType}
             title={title}
-            ad={ad}
+            ads={stepAds}
           />
 
           {bottomDock(false)}
@@ -924,7 +932,7 @@ export function RedirectStepRoutePage({ stepNumber }: { stepNumber: number }) {
             shortCode={shortCode}
             targetType={payload.targetType}
             title={title}
-            ad={ad}
+            ads={stepAds}
             darkSurface
           />
 
@@ -974,7 +982,7 @@ export function RedirectStepRoutePage({ stepNumber }: { stepNumber: number }) {
             shortCode={shortCode}
             targetType={payload.targetType}
             title={title}
-            ad={ad}
+            ads={stepAds}
             darkSurface
           />
 
@@ -1055,7 +1063,7 @@ export function RedirectStepRoutePage({ stepNumber }: { stepNumber: number }) {
             shortCode={shortCode}
             targetType={payload.targetType}
             title={title}
-            ad={ad}
+            ads={stepAds}
           />
 
           {bottomDock(false)}
@@ -1121,7 +1129,7 @@ export function RedirectStepRoutePage({ stepNumber }: { stepNumber: number }) {
             shortCode={shortCode}
             targetType={payload.targetType}
             title={title}
-            ad={ad}
+            ads={stepAds}
           />
 
           {bottomDock(false)}
@@ -1181,7 +1189,7 @@ export function RedirectStepRoutePage({ stepNumber }: { stepNumber: number }) {
             shortCode={shortCode}
             targetType={payload.targetType}
             title={title}
-            ad={ad}
+            ads={stepAds}
           />
 
           {bottomDock(false)}
@@ -1242,7 +1250,7 @@ export function RedirectStepRoutePage({ stepNumber }: { stepNumber: number }) {
           shortCode={shortCode}
           targetType={payload.targetType}
           title={title}
-          ad={ad}
+          ads={stepAds}
         />
 
         {bottomDock(false)}

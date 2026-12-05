@@ -3,6 +3,12 @@ import {
   DEFAULT_FINAL_DOWNLOAD_CONFIG,
   normalizeStepConfigs,
 } from '../lib/core/redirectConfig.ts';
+import {
+  DEFAULT_SITE_DOMAIN,
+  filterShortLinkPlacements,
+  normalizeSiteDomain,
+} from '../lib/core/adRouteGuard.ts';
+import { isLegacyBrandUrl } from '../lib/core/brandLogoValidator.ts';
 
 export interface VaultMigrationRecord {
   version: number;
@@ -11,7 +17,7 @@ export interface VaultMigrationRecord {
   appliedAt: string;
 }
 
-export const CURRENT_VAULT_SCHEMA_VERSION = 17;
+export const CURRENT_VAULT_SCHEMA_VERSION = 20;
 
 interface MigrationStep {
   version: number;
@@ -523,6 +529,92 @@ const MIGRATIONS: MigrationStep[] = [
         ) {
           state.websiteSettings.logoUrl = '/assets/linkearn-logo.png';
         }
+      }
+    },
+  },
+  {
+    version: 18,
+    id: '018_domain_linkearn_qd_je_and_shortlink_only_ads',
+    description:
+      'Set canonical website domain to linkearn.qd.je, ensure LinkEarn branding spelling, and restrict partner ad placements exclusively to short-link redirect steps and final download pages.',
+    apply: (state) => {
+      if (state.websiteSettings) {
+        const currentName = String(state.websiteSettings.siteName || '').trim();
+        if (!currentName || /^linkeam$/i.test(currentName)) {
+          state.websiteSettings.siteName = 'LinkEarn';
+        }
+        state.websiteSettings.siteDomain = normalizeSiteDomain(
+          state.websiteSettings.siteDomain,
+          DEFAULT_SITE_DOMAIN
+        );
+      }
+      if (Array.isArray(state.redirectAds)) {
+        for (const ad of state.redirectAds) {
+          const kept = filterShortLinkPlacements(ad.placements);
+          if (
+            Array.isArray(ad.assignedSteps) &&
+            ad.assignedSteps.length > 0 &&
+            !kept.includes('redirect_steps')
+          ) {
+            kept.push('redirect_steps');
+          }
+          if (ad.showOnFinalPage && !kept.includes('final_page')) {
+            kept.push('final_page');
+          }
+          if (kept.length === 0) {
+            kept.push('redirect_steps', 'final_page');
+            if (!Array.isArray(ad.assignedSteps) || ad.assignedSteps.length === 0) {
+              ad.assignedSteps = [1, 2, 3, 4, 5, 6, 7, 8];
+            }
+            ad.showOnFinalPage = true;
+          }
+          ad.placements = kept;
+        }
+      }
+    },
+  },
+  {
+    version: 19,
+    id: '019_transparent_hd_linkearn_logo_and_icon',
+    description:
+      'Upgrade white-box screenshot ibb.co logo and favicon URLs to crisp transparent HD LinkEarn assets while preserving any custom admin-uploaded brand assets.',
+    apply: (state) => {
+      if (!state.websiteSettings) return;
+      const legacyUrls = new Set([
+        'https://i.ibb.co/wNXsQkK8/Picsart-26-11-24-21-07-53-933.webp',
+        'https://i.ibb.co/6R7jnVmm/Screenshot-20261202-222935.webp',
+        'https://i.ibb.co/1tWp9BL4/Screenshot-20261203-224940.webp',
+        'https://i.ibb.co/MDp4vkKj/Screenshot-20261203-232746.webp',
+      ]);
+      const rawLogo = String(state.websiteSettings.logoUrl || '').trim();
+      const rawFavicon = String(state.websiteSettings.faviconUrl || '').trim();
+      const logoWasLegacy = !rawLogo || legacyUrls.has(rawLogo);
+      if (logoWasLegacy) {
+        state.websiteSettings.logoUrl = '/assets/linkearn-logo.png';
+      }
+      if (
+        !rawFavicon ||
+        legacyUrls.has(rawFavicon) ||
+        (logoWasLegacy && rawFavicon === rawLogo)
+      ) {
+        state.websiteSettings.faviconUrl = '/assets/linkearn-icon.png';
+      }
+    },
+  },
+  {
+    version: 20,
+    id: '020_reclean_env_seeded_legacy_brand_urls',
+    description:
+      'Clean persisted legacy screenshot logo/favicon URLs seeded by environment fallbacks back to transparent HD LinkEarn assets.',
+    apply: (state) => {
+      if (!state.websiteSettings) return;
+      const rawLogo = String(state.websiteSettings.logoUrl || '').trim();
+      const rawFavicon = String(state.websiteSettings.faviconUrl || '').trim();
+      if (!rawLogo || isLegacyBrandUrl(rawLogo)) {
+        state.websiteSettings.logoUrl = '/assets/linkearn-logo.png';
+      }
+      if (!rawFavicon || isLegacyBrandUrl(rawFavicon)) {
+        state.websiteSettings.faviconUrl = '/assets/linkearn-icon.png';
       }
     },
   },

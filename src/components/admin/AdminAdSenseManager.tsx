@@ -12,6 +12,7 @@ import {
   Smartphone,
   Sparkles,
 } from 'lucide-react';
+import { useAuth } from '../../lib/authContext';
 import { useToast } from '../ToastProvider';
 import { apiFetch } from '../../lib/sessionMemory';
 import {
@@ -19,6 +20,7 @@ import {
   isValidAdSenseSlotId,
   refreshAdSenseConfig,
 } from '../../lib/adsenseManager';
+import { DEFAULT_SITE_DOMAIN, isShortLinkAdSensePlacement } from '../../lib/core/adRouteGuard';
 import { buildAdSenseScriptTag } from '../../lib/core/adsenseHtml';
 import type {
   AdSenseConfig,
@@ -105,13 +107,16 @@ function ToggleSwitch({
 }
 
 export function AdminAdSenseManager({ canWrite }: { canWrite: boolean }) {
+  const { settings } = useAuth();
   const { pushToast } = useToast();
+  const activeSiteName = settings.siteName || 'LinkEarn';
+  const activeDomain = settings.siteDomain || DEFAULT_SITE_DOMAIN;
   const [config, setConfig] = useState<AdSenseConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
-  const [previewPlacement, setPreviewPlacement] = useState<AdSensePlacementKey>('header_banner');
+  const [previewPlacement, setPreviewPlacement] = useState<AdSensePlacementKey>('short_link_page');
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
 
   const loadConfig = useCallback(async () => {
@@ -246,19 +251,24 @@ export function AdminAdSenseManager({ canWrite }: { canWrite: boolean }) {
             <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
           )}
           <div className="space-y-1">
-            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              {headScriptActive && activePlacements.length > 0
-                ? 'Google AdSense Active & Script Ready (Awaiting Google Live Fill)'
-                : headScriptActive
-                  ? 'Google AdSense Head Script Active (Auto Ads / Site Verification Ready)'
-                  : 'Google AdSense Pending Configuration'}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                {headScriptActive && activePlacements.length > 0
+                  ? 'Google AdSense Active (Short Links & Downloads Only)'
+                  : headScriptActive
+                    ? 'Google AdSense Script Ready (Short Links & Downloads Only)'
+                    : 'Google AdSense Pending Configuration'}
+              </h2>
+              <span className="px-2 py-0.5 rounded bg-emerald-500/15 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                {activeSiteName} · {activeDomain}
+              </span>
+            </div>
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed max-w-3xl">
               {headScriptActive && activePlacements.length > 0
-                ? `Publisher ${config.publisherId} is active in <head> and across ${activePlacements.length} of ${PLACEMENT_META.length} placements. Live Google ads will serve automatically once Google AdSense approves your public domain and verifies /ads.txt.`
+                ? `Publisher ${config.publisherId} serves exclusively on ${activeDomain} shortened links (/go/*, Steps 1–8) and Download pages. Main homepage and general pages stay ad-free.`
                 : headScriptActive
-                  ? `Official Google AdSense verification & Auto Ads script for ${config.publisherId} is installed in the website <head>. You can also enable manual Ad Unit Slot IDs below at any time.`
-                  : 'Enter your Google AdSense Publisher ID (ca-pub-XXXXXXXXXXXXXXXX) and Slot IDs below. Any disabled or empty ad slot stays completely hidden (0px height).'}
+                  ? `Official Google AdSense script for ${config.publisherId} loads only on shortened link and download routes of ${activeDomain}. Enable manual Ad Unit Slot IDs below at any time.`
+                  : `Enter your Google AdSense Publisher ID (ca-pub-XXXXXXXXXXXXXXXX) and Slot IDs below for ${activeDomain}. Main pages stay ad-free while short links can run configured slots.`}
             </p>
           </div>
         </div>
@@ -537,15 +547,27 @@ export function AdminAdSenseManager({ canWrite }: { canWrite: boolean }) {
                 {PLACEMENT_META.map((meta) => {
                   const p = config.placements[meta.key];
                   const slotInvalid = Boolean(p?.adUnitId && !isValidAdSenseSlotId(p.adUnitId));
+                  const shortLinkAllowed = isShortLinkAdSensePlacement(meta.key);
                   return (
                     <tr
                       key={meta.key}
                       className={`hover:bg-slate-50/70 dark:hover:bg-[#120e1f]/60 ${
                         previewPlacement === meta.key ? 'bg-violet-50/50 dark:bg-[#8a2be2]/10' : ''
-                      }`}
+                      } ${!shortLinkAllowed ? 'opacity-65' : ''}`}
                     >
                       <td className="py-2.5 pr-3">
-                        <p className="font-semibold text-slate-900 dark:text-white">{meta.title}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-semibold text-slate-900 dark:text-white">{meta.title}</p>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono uppercase ${
+                              shortLinkAllowed
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {shortLinkAllowed ? 'Short-Link Gate' : 'Blocked (Ad-Free Page)'}
+                          </span>
+                        </div>
                         <p className="text-[10px] text-slate-500 font-mono">{meta.location}</p>
                       </td>
                       <td className="py-2.5 pr-3">
@@ -708,7 +730,9 @@ export function AdminAdSenseManager({ canWrite }: { canWrite: boolean }) {
             }`}
           >
             <div className="h-6 rounded bg-slate-200/80 dark:bg-white/10 flex items-center px-2.5 justify-between text-[10px] font-mono text-slate-500">
-              <span>LinkEarn Header</span>
+              <span>
+                {activeSiteName} ({activeDomain})
+              </span>
               <span>{previewDevice === 'mobile' ? '390px' : '1440px'}</span>
             </div>
 

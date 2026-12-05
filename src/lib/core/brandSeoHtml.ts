@@ -1,3 +1,4 @@
+import { DEFAULT_SITE_DOMAIN, normalizeSiteDomain } from './adRouteGuard.ts';
 import {
   BUILTIN_BRAND_ICON_URL,
   BUILTIN_BRAND_LOGO_URL,
@@ -8,6 +9,7 @@ import {
 
 export interface BrandHeadSettings {
   siteName?: string;
+  siteDomain?: string;
   tagline?: string;
   seoTitle?: string;
   seoDescription?: string;
@@ -30,13 +32,56 @@ function escapeHtmlText(raw: string): string {
     .replace(/>/g, '&gt;');
 }
 
-function resolveAbsoluteAssetUrl(assetUrl: string, origin?: string): string {
+function isLocalhostOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return (
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === '0.0.0.0'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function resolveCanonicalSiteBase(
+  settings: BrandHeadSettings,
+  origin?: string
+): string {
+  const cleanOrigin = String(origin || '').trim().replace(/\/+$/, '');
+  const hasExplicitDomain = Boolean(String(settings.siteDomain || '').trim());
+  const normalizedDomain = normalizeSiteDomain(settings.siteDomain, DEFAULT_SITE_DOMAIN);
+
+  if (cleanOrigin && /^https?:\/\//i.test(cleanOrigin) && !isLocalhostOrigin(cleanOrigin)) {
+    if (!hasExplicitDomain) {
+      return cleanOrigin;
+    }
+    try {
+      const originHost = new URL(cleanOrigin).hostname.toLowerCase();
+      if (
+        originHost === normalizedDomain ||
+        originHost.endsWith('.onrender.com') ||
+        originHost.endsWith('.run.app')
+      ) {
+        return hasExplicitDomain ? `https://${normalizedDomain}` : cleanOrigin;
+      }
+      return cleanOrigin;
+    } catch {
+      return `https://${normalizedDomain}`;
+    }
+  }
+
+  return `https://${normalizedDomain}`;
+}
+
+function resolveAbsoluteAssetUrl(assetUrl: string, siteBase?: string): string {
   const cleanAsset = String(assetUrl || '').trim();
   if (!cleanAsset) return '';
   if (/^https?:\/\//i.test(cleanAsset) || cleanAsset.startsWith('data:')) {
     return cleanAsset;
   }
-  const cleanOrigin = String(origin || '').trim().replace(/\/+$/, '');
+  const cleanOrigin = String(siteBase || '').trim().replace(/\/+$/, '');
   if (cleanOrigin && /^https?:\/\//i.test(cleanOrigin) && cleanAsset.startsWith('/')) {
     return `${cleanOrigin}${cleanAsset}`;
   }
@@ -54,18 +99,17 @@ export function buildBrandStructuredData(
   const description =
     String(settings.seoDescription || '').trim() ||
     'Shorten links, upload permitted files, and earn verified INR publisher rewards with transparent UPI payouts.';
+  const siteUrl = resolveCanonicalSiteBase(settings, origin);
   const effectiveLogo = resolveEffectiveLogoUrl(settings.logoUrl);
   const effectiveFavicon = resolveEffectiveFaviconUrl(settings.logoUrl, settings.faviconUrl);
   const iconOrLogoUrl = resolveAbsoluteAssetUrl(
     effectiveFavicon || effectiveLogo || BUILTIN_BRAND_ICON_URL,
-    origin
+    siteUrl
   );
   const brandImageUrl = resolveAbsoluteAssetUrl(
     effectiveLogo || BUILTIN_BRAND_LOGO_URL,
-    origin
+    siteUrl
   );
-  const cleanOrigin = String(origin || '').trim().replace(/\/+$/, '');
-  const siteUrl = /^https?:\/\//i.test(cleanOrigin) ? cleanOrigin : '/';
 
   return {
     '@context': 'https://schema.org',
@@ -89,6 +133,7 @@ export function buildBrandStructuredData(
       {
         '@type': 'WebApplication',
         name: title,
+        url: siteUrl,
         applicationCategory: 'BusinessApplication',
         operatingSystem: 'All',
         description,
@@ -113,7 +158,7 @@ function upsertMetaTag(html: string, attrName: 'name' | 'property', key: string,
   return html.replace(/<\/head>/i, `    ${tag}\n  </head>`);
 }
 
-function upsertLinkTag(html: string, rel: string, href: string, extraAttrs = ''): string {
+function buildLinkTag(rel: string, href: string, extraAttrs = ''): string {
   const escapedHref = escapeHtmlAttr(href);
   const attrs = extraAttrs ? ` ${extraAttrs}` : '';
   return `<link rel="${rel}"${attrs} href="${escapedHref}" />`;
@@ -132,10 +177,12 @@ export function applyBrandHeadToHtml(
     String(settings.seoDescription || '').trim() ||
     'Shorten links, upload permitted files, and earn verified INR publisher rewards with transparent UPI payouts.';
 
+  const siteBase = resolveCanonicalSiteBase(settings, origin);
+  const canonicalUrl = `${siteBase}/`;
   const effectiveLogo = resolveEffectiveLogoUrl(settings.logoUrl);
   const effectiveFavicon = resolveEffectiveFaviconUrl(settings.logoUrl, settings.faviconUrl);
   const faviconMime = inferFaviconMimeType(effectiveFavicon);
-  const ogImageUrl = resolveAbsoluteAssetUrl(effectiveLogo, origin);
+  const ogImageUrl = resolveAbsoluteAssetUrl(effectiveLogo, siteBase);
 
   let out = html;
 
@@ -147,6 +194,7 @@ export function applyBrandHeadToHtml(
 
   out = upsertMetaTag(out, 'name', 'description', description);
   out = upsertMetaTag(out, 'property', 'og:site_name', siteName);
+  out = upsertMetaTag(out, 'property', 'og:url', canonicalUrl);
   out = upsertMetaTag(out, 'property', 'og:title', title);
   out = upsertMetaTag(out, 'property', 'og:description', description);
   out = upsertMetaTag(out, 'property', 'og:image', ogImageUrl);
@@ -154,9 +202,9 @@ export function applyBrandHeadToHtml(
   out = upsertMetaTag(out, 'name', 'twitter:description', description);
   out = upsertMetaTag(out, 'name', 'twitter:image', ogImageUrl);
 
-  // Strip old icon / shortcut icon / apple-touch-icon / brand JSON-LD before injecting clean synchronized set
+  // Strip old canonical / icon / shortcut icon / apple-touch-icon / brand JSON-LD before injecting clean synchronized set
   out = out.replace(
-    /\s*<link\b[^>]*rel=["'](?:icon|shortcut icon|apple-touch-icon)["'][^>]*>/gi,
+    /\s*<link\b[^>]*rel=["'](?:canonical|icon|shortcut icon|apple-touch-icon)["'][^>]*>/gi,
     ''
   );
   out = out.replace(
@@ -165,11 +213,12 @@ export function applyBrandHeadToHtml(
   );
 
   const iconHref = effectiveFavicon || BUILTIN_BRAND_ICON_URL;
-  const iconTags = [
-    upsertLinkTag(out, 'icon', iconHref, `type="${escapeHtmlAttr(faviconMime)}"`),
-    upsertLinkTag(out, 'icon', iconHref, `type="${escapeHtmlAttr(faviconMime)}" sizes="48x48"`),
-    upsertLinkTag(out, 'shortcut icon', iconHref, `type="${escapeHtmlAttr(faviconMime)}"`),
-    upsertLinkTag(out, 'apple-touch-icon', iconHref),
+  const headTags = [
+    buildLinkTag('canonical', canonicalUrl),
+    buildLinkTag('icon', iconHref, `type="${escapeHtmlAttr(faviconMime)}"`),
+    buildLinkTag('icon', iconHref, `type="${escapeHtmlAttr(faviconMime)}" sizes="48x48"`),
+    buildLinkTag('shortcut icon', iconHref, `type="${escapeHtmlAttr(faviconMime)}"`),
+    buildLinkTag('apple-touch-icon', iconHref),
   ].join('\n    ');
 
   const jsonLdPayload = JSON.stringify(buildBrandStructuredData(settings, origin)).replace(
@@ -179,7 +228,7 @@ export function applyBrandHeadToHtml(
   const jsonLdTag = `<script id="linkearn-ld-json" type="application/ld+json">${jsonLdPayload}</script>`;
 
   if (/<\/head>/i.test(out)) {
-    return out.replace(/<\/head>/i, `    ${iconTags}\n    ${jsonLdTag}\n  </head>`);
+    return out.replace(/<\/head>/i, `    ${headTags}\n    ${jsonLdTag}\n  </head>`);
   }
   return out;
 }

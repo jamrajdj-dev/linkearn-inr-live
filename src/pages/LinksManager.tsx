@@ -22,7 +22,6 @@ import { formatINR } from '../lib/core/economics';
 import { formatBytes } from '../lib/core/fileValidator';
 import { shareShortLink } from '../lib/core/shareUtils';
 import { AppLink, useRouter } from '../lib/router';
-import { GoogleAdSenseSlot } from '../components/GoogleAdSenseSlot';
 import { LiveCpmBanner } from '../components/LiveCpmBanner';
 import { AnimatedTabPanel, MotionCard } from '../components/PageMotion';
 import { useToast } from '../components/ToastProvider';
@@ -948,8 +947,6 @@ export function LinksManager() {
           </div>
         )}
       </MotionCard>
-
-      <GoogleAdSenseSlot placement="short_link_page" />
 
       {/* QR Code Modal */}
       {qrModal && (

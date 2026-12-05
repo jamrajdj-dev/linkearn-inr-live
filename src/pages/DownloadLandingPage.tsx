@@ -50,6 +50,7 @@ interface FinalPageResponse {
   shortCode: string;
   finalConfig: FinalDownloadPageConfig;
   ad: RedirectAdvertisement | null;
+  ads?: RedirectAdvertisement[];
   file?: FinalFileInfo;
   destination?: FinalDestinationInfo;
 }
@@ -218,7 +219,8 @@ export function DownloadLandingPage({ shortCode }: { shortCode: string }) {
     );
   }
 
-  const { finalConfig, ad, file, destination, targetType } = data;
+  const { finalConfig, ad, ads, file, destination, targetType } = data;
+  const finalAds = ads && ads.length > 0 ? ads : ad ? [ad] : [];
   const isCleanFile = targetType === 'file' && file;
 
   return (
@@ -378,8 +380,14 @@ export function DownloadLandingPage({ shortCode }: { shortCode: string }) {
               </div>
             )}
 
-            {/* Assigned Final Page Advertisement */}
-            {ad && <AdUnitCard ad={ad} trackImpression />}
+            {/* Assigned Final Page Advertisements */}
+            {finalAds.length > 0 && (
+              <div className="space-y-4">
+                {finalAds.map((item) => (
+                  <AdUnitCard key={item.adId} ad={item} trackImpression />
+                ))}
+              </div>
+            )}
           </div>
         </section>
 

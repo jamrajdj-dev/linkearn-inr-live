@@ -215,6 +215,7 @@ export function AdminPanel({
 
   const [websiteForm, setWebsiteForm] = useState({
     siteName: settings.siteName || 'LinkEarn',
+    siteDomain: settings.siteDomain || 'linkearn.qd.je',
     tagline: settings.tagline || 'Shorten • Share • Earn',
     heroHeadline:
       settings.heroHeadline || 'Turn links and permitted files into instant INR revenue.',
@@ -241,7 +242,7 @@ export function AdminPanel({
     registrationEnabled: true,
     requireRegistrationApproval: false,
     maintenanceMode: false,
-    supportEmail: 'support@linkearn.in',
+    supportEmail: 'support@linkearn.qd.je',
     whatsappUrl: '',
     telegramUrl: '',
     announcementBanner: '',
@@ -251,14 +252,18 @@ export function AdminPanel({
   });
   const websiteFormDirtyRef = useRef(false);
   useEffect(() => {
-    if (!websiteFormDirtyRef.current && (settings.logoUrl !== undefined || settings.faviconUrl !== undefined)) {
+    if (
+      !websiteFormDirtyRef.current &&
+      (settings.logoUrl !== undefined || settings.faviconUrl !== undefined || settings.siteDomain !== undefined)
+    ) {
       setWebsiteForm((prev) => ({
         ...prev,
+        siteDomain: settings.siteDomain || prev.siteDomain,
         logoUrl: settings.logoUrl ?? prev.logoUrl,
         faviconUrl: settings.faviconUrl ?? prev.faviconUrl,
       }));
     }
-  }, [settings.logoUrl, settings.faviconUrl]);
+  }, [settings.logoUrl, settings.faviconUrl, settings.siteDomain]);
   const updateWebsiteField = useCallback(
     <K extends keyof typeof websiteForm>(key: K, value: (typeof websiteForm)[K]) => {
       websiteFormDirtyRef.current = true;
@@ -746,12 +751,30 @@ export function AdminPanel({
       >
         <div className="h-16 px-3.5 border-b border-slate-200 dark:border-[#2a2342] flex items-center justify-between gap-2">
           {!sidebarCollapsed && (
-            <AppLink href="/admin/dashboard" className="font-display text-base font-bold flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
+            <AppLink
+              href="/admin/dashboard"
+              className="font-display text-sm font-bold tracking-[0.02em] flex items-center gap-1.5 flex-1 min-w-0 overflow-hidden"
+              style={{ fontKerning: 'none' }}
+            >
               <BrandLogo
                 logoUrl={websiteForm.logoUrl || settings.logoUrl}
                 siteName={websiteForm.siteName || 'LinkEarn'}
-                heightClass="h-7 sm:h-8"
-                maxWidthClass="max-w-[125px]"
+                heightClass={
+                  isBuiltinBrandLockup(
+                    websiteForm.logoUrl || settings.logoUrl,
+                    websiteForm.siteName || 'LinkEarn'
+                  )
+                    ? 'h-8'
+                    : 'h-6 sm:h-7'
+                }
+                maxWidthClass={
+                  isBuiltinBrandLockup(
+                    websiteForm.logoUrl || settings.logoUrl,
+                    websiteForm.siteName || 'LinkEarn'
+                  )
+                    ? 'max-w-[155px]'
+                    : 'max-w-[84px]'
+                }
                 variant="admin"
               />
               {!isBuiltinBrandLockup(
@@ -806,7 +829,10 @@ export function AdminPanel({
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="w-72 bg-white dark:bg-[#120e1f] h-full p-4 overflow-y-auto border-r border-slate-200 dark:border-[#2a2342]">
             <div className="flex items-center justify-between mb-4">
-              <span className="font-display font-bold flex items-center gap-2 min-w-0">
+              <span
+                className="font-display font-bold tracking-[0.02em] flex items-center gap-2 min-w-0"
+                style={{ fontKerning: 'none' }}
+              >
                 <BrandLogo
                   logoUrl={websiteForm.logoUrl || settings.logoUrl}
                   siteName={websiteForm.siteName || 'LinkEarn'}
@@ -1116,10 +1142,10 @@ export function AdminPanel({
                 <div className="rounded-xl border border-[#8a2be2]/30 bg-[#8a2be2]/5 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div>
                     <p className="font-semibold text-slate-900 dark:text-white">
-                      Looking for Google AdSense Account &amp; 13 Placement Controls?
+                      Google AdSense · {websiteForm.siteDomain || settings.siteDomain || 'linkearn.qd.je'}
                     </p>
                     <p className="text-slate-600 dark:text-[#8b849b]">
-                      Configure Publisher ID (ca-pub-...), individual Ad Unit IDs across Homepage, Dashboard, Upload, Short Links, Steps 1–8, and Final Download Page.
+                      Configure Publisher ID (ca-pub-...) and Slot IDs for shortened links (/go/:code), Redirect Steps 1–8, and Final Download Pages. Main homepage and general pages stay ad-free.
                     </p>
                   </div>
                   <button
@@ -1703,22 +1729,22 @@ export function AdminPanel({
                       </p>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 shrink-0">
-                      <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-col items-center justify-center gap-1.5 min-w-[175px] sm:min-w-[190px]">
+                      <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-col items-center justify-center gap-1.5 min-w-[190px] sm:min-w-[205px]">
                         <BrandLogo
                           logoUrl={websiteForm.logoUrl}
                           siteName={websiteForm.siteName || 'LinkEarn'}
-                          heightClass="h-8"
+                          heightClass="h-9 sm:h-10"
                           forceLight
                         />
                         <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
                           Light Mode Preview
                         </span>
                       </div>
-                      <div className="rounded-lg border border-[#2a2342] bg-[#0b0914] px-4 py-3 flex flex-col items-center justify-center gap-1.5 min-w-[175px] sm:min-w-[190px]">
+                      <div className="rounded-lg border border-[#2a2342] bg-[#0b0914] px-4 py-3 flex flex-col items-center justify-center gap-1.5 min-w-[190px] sm:min-w-[205px]">
                         <BrandLogo
                           logoUrl={websiteForm.logoUrl}
                           siteName={websiteForm.siteName || 'LinkEarn'}
-                          heightClass="h-8"
+                          heightClass="h-9 sm:h-10"
                           forceDark
                         />
                         <span className="text-[10px] font-medium text-[#8b849b] uppercase tracking-wider">
@@ -1954,7 +1980,7 @@ export function AdminPanel({
                     </div>
                   </div>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div>
                     <label htmlFor="admin-website-site-name" className="block font-medium mb-1">
                       Site Name
@@ -1965,6 +1991,19 @@ export function AdminPanel({
                       value={websiteForm.siteName}
                       onChange={(e) => updateWebsiteField('siteName', e.target.value)}
                       className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="admin-website-domain" className="block font-medium mb-1">
+                      Website Domain
+                    </label>
+                    <input
+                      id="admin-website-domain"
+                      type="text"
+                      value={websiteForm.siteDomain}
+                      onChange={(e) => updateWebsiteField('siteDomain', e.target.value)}
+                      placeholder="linkearn.qd.je"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono"
                     />
                   </div>
                   <div>
@@ -1992,7 +2031,7 @@ export function AdminPanel({
                       className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]"
                     />
                   </div>
-                  <div className="md:col-span-3">
+                  <div className="md:col-span-2 lg:col-span-4">
                     <label htmlFor="admin-website-hero-headline" className="block font-medium mb-1">
                       Homepage Hero Headline
                     </label>
@@ -2004,7 +2043,7 @@ export function AdminPanel({
                       className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]"
                     />
                   </div>
-                  <div className="md:col-span-3">
+                  <div className="md:col-span-2 lg:col-span-4">
                     <label htmlFor="admin-website-hero-subtitle" className="block font-medium mb-1">
                       Homepage Hero Subtitle
                     </label>
@@ -2227,7 +2266,12 @@ export function AdminPanel({
                 onSubmit={saveWebsiteOrSeo}
                 className="le-glow-card bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-xl p-6 space-y-4 text-xs"
               >
-                <h2 className="font-display text-base font-bold">SEO, Sitemap &amp; Robots Configuration</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-base font-bold">SEO, Sitemap &amp; Robots Configuration</h2>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#8a2be2]/10 border border-[#8a2be2]/25 font-mono text-[11px] font-semibold text-[#7c3aed] dark:text-[#d8b4fe]">
+                    Canonical: https://{websiteForm.siteDomain || settings.siteDomain || 'linkearn.qd.je'}/
+                  </span>
+                </div>
                 <div>
                   <label className="block font-medium mb-1">Meta Title</label>
                   <input
