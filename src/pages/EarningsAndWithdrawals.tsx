@@ -16,6 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
+import { subscribeWalletUpdates } from '../lib/walletSync';
 import { formatCurrency, formatINR, getCurrencyMeta } from '../lib/core/economics';
 import {
   sumDailyNonRejectedWithdrawals,
@@ -159,6 +160,9 @@ export function EarningsAndWithdrawals({ mode }: { mode: 'earnings' | 'withdrawa
 
   useEffect(() => {
     void loadFinanceData();
+    return subscribeWalletUpdates(() => {
+      void loadFinanceData();
+    });
   }, [loadFinanceData]);
 
   // Keep selected payout destination synced with active method & default accounts

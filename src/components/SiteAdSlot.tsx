@@ -445,7 +445,7 @@ export function AdUnitCard({
 export function SiteAdSlot({
   placement,
   darkSurface = false,
-  maxAds = 4,
+  maxAds = 20,
   className = '',
 }: {
   placement: SiteAdPlacement;

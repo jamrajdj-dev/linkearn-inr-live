@@ -283,7 +283,7 @@ export function RedirectEntryPage({ shortCode }: { shortCode: string }) {
 
         {(loading || requiresPassword || (needsCaptchaChallenge && activeCaptcha && !errorMsg)) && (
           <>
-            <SiteAdSlot placement="redirect_steps" darkSurface={darkMode} maxAds={4} className="pt-1" />
+            <SiteAdSlot placement="redirect_steps" darkSurface={darkMode} maxAds={20} className="pt-1" />
             <GoogleAdSenseSlot placement="short_link_page" className="pt-2" />
           </>
         )}

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { formatBytes } from '../lib/core/fileValidator';
 import { useAuth } from '../lib/authContext';
+import { notifyWalletUpdated } from '../lib/walletSync';
 import { AppLink, useRouter } from '../lib/router';
 import { BrandLogo } from '../components/BrandLogo';
 import { GoogleAdSenseSlot } from '../components/GoogleAdSenseSlot';
@@ -51,6 +52,8 @@ interface FinalPageResponse {
   finalConfig: FinalDownloadPageConfig;
   ad: RedirectAdvertisement | null;
   ads?: RedirectAdvertisement[];
+  rewardCredited?: boolean;
+  creditedPaise?: number;
   file?: FinalFileInfo;
   destination?: FinalDestinationInfo;
 }
@@ -83,7 +86,7 @@ function FileCategoryIcon({ category }: { category?: string }) {
 }
 
 export function DownloadLandingPage({ shortCode }: { shortCode: string }) {
-  const { settings, registeredUser, refreshUserSession } = useAuth();
+  const { settings, refreshUserSession } = useAuth();
   const { navigate } = useRouter();
 
   const [data, setData] = useState<FinalPageResponse | null>(null);
@@ -117,11 +120,15 @@ export function DownloadLandingPage({ shortCode }: { shortCode: string }) {
       setData(typed);
       setFinalWait(Math.max(0, Number(typed.finalConfig?.countdownSeconds || 0)));
       setLoading(false);
+      if (typed.rewardCredited) {
+        notifyWalletUpdated();
+        void refreshUserSession();
+      }
     } catch {
       setErrorMsg('Unable to reach server download vault.');
       setLoading(false);
     }
-  }, [navigate, shortCode]);
+  }, [navigate, refreshUserSession, shortCode]);
 
   useEffect(() => {
     void loadFinalPage();
@@ -158,6 +165,19 @@ export function DownloadLandingPage({ shortCode }: { shortCode: string }) {
 
       if (json.targetType === 'file' && json.downloadUrl) {
         setUnlockedDownloadUrl(String(json.downloadUrl));
+        if (json.rewardStatus !== 'already_credited') {
+          setData((prev) =>
+            prev && prev.file
+              ? {
+                  ...prev,
+                  file: {
+                    ...prev.file,
+                    downloadCount: (prev.file.downloadCount || 0) + 1,
+                  },
+                }
+              : prev
+          );
+        }
         const a = document.createElement('a');
         a.href = String(json.downloadUrl);
         a.download = String(json.fileName || 'download');
@@ -168,7 +188,8 @@ export function DownloadLandingPage({ shortCode }: { shortCode: string }) {
         setUnlockedExternalUrl(String(json.destinationUrl));
         window.location.assign(String(json.destinationUrl));
       }
-      if (json.rewardCredited && registeredUser) {
+      if (json.rewardCredited) {
+        notifyWalletUpdated();
         void refreshUserSession();
       }
     } catch {

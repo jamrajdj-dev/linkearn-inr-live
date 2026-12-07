@@ -866,6 +866,56 @@ export class VaultStore {
     return ids;
   }
 
+  private findUserByNormalizedEmail(
+    email?: string,
+    stateRef = this.state
+  ): StoredRegisteredUser | undefined {
+    const cleanEmail = normalizeAccountEmail(email || '');
+    if (!cleanEmail || !cleanEmail.includes('@')) return undefined;
+    return stateRef.users.find(
+      (u) => u.status !== 'deleted' && normalizeAccountEmail(u.email) === cleanEmail
+    );
+  }
+
+  private getIdentityMatcher(rawId: string, emailHint?: string) {
+    const cleanId = String(rawId || '').trim();
+    const owner =
+      (cleanId ? this.findUserByAnyId(cleanId) : undefined) ||
+      this.findUserByNormalizedEmail(emailHint);
+    const validIds = owner ? this.getUserKnownIds(owner) : new Set<string>(cleanId ? [cleanId] : []);
+    if (cleanId) validIds.add(cleanId);
+    const normalizedEmail = owner
+      ? normalizeAccountEmail(owner.email)
+      : normalizeAccountEmail(emailHint || '');
+    return {
+      canonicalUser: owner,
+      canonicalId: owner?.id || cleanId,
+      validIds,
+      normalizedEmail,
+      matchesOwner: (candidateId?: string, candidateEmail?: string) => {
+        if (candidateId && validIds.has(candidateId)) return true;
+        if (
+          normalizedEmail &&
+          candidateEmail &&
+          normalizeAccountEmail(candidateEmail) === normalizedEmail
+        ) {
+          return true;
+        }
+        return false;
+      },
+    };
+  }
+
+  isOwnedByActor(
+    recordOwnerId: string,
+    actorUid: string,
+    actorEmail?: string,
+    recordOwnerEmail?: string
+  ): boolean {
+    const matcher = this.getIdentityMatcher(actorUid, actorEmail);
+    return matcher.matchesOwner(recordOwnerId, recordOwnerEmail);
+  }
+
   consolidateUsersByNormalizedEmail(stateRef = this.state): boolean {
     let changed = false;
     const todayKey = new Date().toISOString().slice(0, 10);
@@ -2402,7 +2452,8 @@ export class VaultStore {
 
   listDownloadEvents(ownerId?: string): FileDownloadEvent[] {
     if (!ownerId) return [...this.state.downloadEvents];
-    return this.state.downloadEvents.filter((e) => e.ownerId === ownerId);
+    const matcher = this.getIdentityMatcher(ownerId);
+    return this.state.downloadEvents.filter((e) => matcher.matchesOwner(e.ownerId));
   }
 
   // Webhooks, Settings, Audit & Attempts
@@ -3310,7 +3361,10 @@ export class VaultStore {
     createdAt?: string;
     lastUsedAt?: string;
   } {
-    const rec = this.state.userApiKeys.find((k) => k.ownerId === ownerId && k.active);
+    const matcher = this.getIdentityMatcher(ownerId);
+    const rec = this.state.userApiKeys.find(
+      (k) => k.active && matcher.matchesOwner(k.ownerId, k.ownerEmail)
+    );
     if (!rec) {
       return { exists: false };
     }
@@ -3336,8 +3390,11 @@ export class VaultStore {
     maskedToken: string;
     createdAt: string;
   } {
+    const matcher = this.getIdentityMatcher(ownerId, ownerEmail);
+    const canonicalOwnerId = matcher.canonicalId || ownerId;
+    const canonicalOwnerEmail = matcher.normalizedEmail || normalizeAccountEmail(ownerEmail);
     for (const k of this.state.userApiKeys) {
-      if (k.ownerId === ownerId) {
+      if (matcher.matchesOwner(k.ownerId, k.ownerEmail)) {
         k.active = false;
       }
     }
@@ -3345,8 +3402,8 @@ export class VaultStore {
     const now = new Date().toISOString();
     const record: StoredUserApiKey = {
       keyId: `key_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
-      ownerId,
-      ownerEmail,
+      ownerId: canonicalOwnerId,
+      ownerEmail: canonicalOwnerEmail,
       tokenHash: this.hashToken(rawToken),
       encryptedToken: encryptSecret(rawToken, this.vaultDir),
       maskedToken: maskSecretValue(rawToken),
@@ -3355,8 +3412,8 @@ export class VaultStore {
     };
     this.state.userApiKeys.unshift(record);
     this.appendAuditLog({
-      actorId: ownerId,
-      actorEmail: ownerEmail,
+      actorId: canonicalOwnerId,
+      actorEmail: canonicalOwnerEmail,
       action: 'developer_api_key_rotated',
       targetType: 'developer_api_key',
       targetId: record.keyId,
@@ -3371,20 +3428,23 @@ export class VaultStore {
   }
 
   revokeUserApiKey(ownerId: string, ownerEmail: string): boolean {
+    const matcher = this.getIdentityMatcher(ownerId, ownerEmail);
+    const canonicalOwnerId = matcher.canonicalId || ownerId;
+    const canonicalOwnerEmail = matcher.normalizedEmail || normalizeAccountEmail(ownerEmail);
     let revokedAny = false;
     for (const k of this.state.userApiKeys) {
-      if (k.ownerId === ownerId && k.active) {
+      if (k.active && matcher.matchesOwner(k.ownerId, k.ownerEmail)) {
         k.active = false;
         revokedAny = true;
       }
     }
     if (revokedAny) {
       this.appendAuditLog({
-        actorId: ownerId,
-        actorEmail: ownerEmail,
+        actorId: canonicalOwnerId,
+        actorEmail: canonicalOwnerEmail,
         action: 'developer_api_key_revoked',
         targetType: 'developer_api_key',
-        targetId: ownerId,
+        targetId: canonicalOwnerId,
         summary: 'Revoked personal REST API secret',
       });
     }
@@ -3482,7 +3542,8 @@ export class VaultStore {
     }
     if (ownerId) {
       const targetOwner = link?.ownerId || file?.ownerId;
-      if (targetOwner && targetOwner !== ownerId) {
+      const targetEmail = link?.ownerEmail || file?.ownerEmail;
+      if (targetOwner && !this.getIdentityMatcher(ownerId).matchesOwner(targetOwner, targetEmail)) {
         return { ok: false, shareCount: 0 };
       }
     }
@@ -3501,8 +3562,9 @@ export class VaultStore {
   }
 
   getUserDashboardStats(ownerId: string): UserDashboardStats {
-    const myFiles = this.state.uploadedFiles.filter((f) => f.ownerId === ownerId);
-    const myLinks = this.state.apiShortLinks.filter((l) => l.ownerId === ownerId);
+    const matcher = this.getIdentityMatcher(ownerId);
+    const myFiles = this.listUploadedFiles(ownerId);
+    const myLinks = this.listApiShortLinks(ownerId);
 
     const urlShortLinksCount = myLinks.filter((l) => (l.targetType || (l.fileId ? 'file' : 'url')) === 'url').length;
     const fileShortLinksCount = myLinks.filter((l) => (l.targetType || (l.fileId ? 'file' : 'url')) === 'file').length;
@@ -3525,8 +3587,8 @@ export class VaultStore {
     const weekCutoffMs = nowMs - 7 * 86_400_000;
     const monthKey = todayKey.slice(0, 7);
 
-    const myClicks = this.state.linkClicks.filter((c) => c.ownerId === ownerId);
-    const myDownloads = this.state.downloadEvents.filter((d) => d.ownerId === ownerId);
+    const myClicks = this.state.linkClicks.filter((c) => matcher.matchesOwner(c.ownerId));
+    const myDownloads = this.state.downloadEvents.filter((d) => matcher.matchesOwner(d.ownerId));
 
     const todayClicks = myClicks.filter((c) => c.createdAt.startsWith(todayKey)).length;
     const weeklyClicks = myClicks.filter((c) => Date.parse(c.createdAt) >= weekCutoffMs).length;
@@ -3587,9 +3649,12 @@ export class VaultStore {
       wallet: this.toWalletSummary(wallet),
     };
     if (includeStats) {
-      view.linksCount = this.state.apiShortLinks.filter((l) => l.ownerId === u.id).length;
-      view.filesCount = this.state.uploadedFiles.filter((f) => f.ownerId === u.id).length;
-      view.withdrawalsCount = this.state.withdrawals.filter((w) => w.userId === u.id).length;
+      const matcher = this.getIdentityMatcher(u.id, u.email);
+      view.linksCount = this.listApiShortLinks(u.id).length;
+      view.filesCount = this.listUploadedFiles(u.id).length;
+      view.withdrawalsCount = this.state.withdrawals.filter((w) =>
+        matcher.matchesOwner(w.userId, w.userEmail)
+      ).length;
     }
     return view;
   }
@@ -4260,9 +4325,11 @@ export class VaultStore {
   }
 
   listWalletTransactions(userId?: string, limit = 150): WalletTransactionRecord[] {
-    const items = userId
-      ? this.state.walletTransactions.filter((t) => t.userId === userId)
-      : this.state.walletTransactions;
+    if (!userId) return this.state.walletTransactions.slice(0, limit);
+    const matcher = this.getIdentityMatcher(userId);
+    const items = this.state.walletTransactions.filter((t) =>
+      matcher.matchesOwner(t.userId, t.userEmail)
+    );
     return items.slice(0, limit);
   }
 
@@ -4287,8 +4354,12 @@ export class VaultStore {
     const amount = Math.max(0, Math.round(params.amountPaise));
     const wallet = this.getOrCreateWallet(params.userId);
     if (amount === 0) return this.toWalletSummary(wallet);
-    const user = this.state.users.find((u) => u.id === params.userId);
+    const user = this.findUserByAnyId(params.userId) || this.findUserByAnyId(wallet.userId);
+    const canonicalUserId = user?.id || wallet.userId || params.userId;
+    const canonicalEmail = normalizeAccountEmail(user?.email || wallet.userEmail || '');
     const now = new Date().toISOString();
+    wallet.userId = canonicalUserId;
+    if (canonicalEmail) wallet.userEmail = canonicalEmail;
     wallet.availableBalancePaise += amount;
     wallet.totalEarningsPaise += amount;
     wallet.todayEarningsPaise += amount;
@@ -4297,8 +4368,8 @@ export class VaultStore {
     }
     wallet.updatedAt = now;
     this.appendWalletTx({
-      userId: params.userId,
-      userEmail: user?.email || '',
+      userId: canonicalUserId,
+      userEmail: canonicalEmail,
       amountPaise: amount,
       direction: 'credit',
       type: params.type,
@@ -4395,8 +4466,9 @@ export class VaultStore {
   }
 
   listUserUpiAccounts(userId: string): UpiAccountSummary[] {
+    const matcher = this.getIdentityMatcher(userId);
     return this.state.upiAccounts
-      .filter((u) => u.userId === userId)
+      .filter((u) => matcher.matchesOwner(u.userId))
       .map((u) => this.toUpiSummary(u));
   }
 
@@ -4533,8 +4605,9 @@ export class VaultStore {
   }
 
   listUserBankAccounts(userId: string): BankAccountSummary[] {
+    const matcher = this.getIdentityMatcher(userId);
     return this.state.bankAccounts
-      .filter((b) => b.userId === userId)
+      .filter((b) => matcher.matchesOwner(b.userId))
       .map((b) => this.toBankSummary(b));
   }
 
@@ -4782,13 +4855,15 @@ export class VaultStore {
   }
 
   getUserTodayWithdrawnPaise(userId: string): number {
+    const matcher = this.getIdentityMatcher(userId);
     return sumDailyNonRejectedWithdrawals(
-      this.state.withdrawals.filter((w) => w.userId === userId)
+      this.state.withdrawals.filter((w) => matcher.matchesOwner(w.userId, w.userEmail))
     );
   }
 
   listUserWithdrawals(userId: string): WithdrawalRecord[] {
-    return this.state.withdrawals.filter((w) => w.userId === userId);
+    const matcher = this.getIdentityMatcher(userId);
+    return this.state.withdrawals.filter((w) => matcher.matchesOwner(w.userId, w.userEmail));
   }
 
   adminListWithdrawals(status?: string): WithdrawalRecord[] {
@@ -4861,8 +4936,9 @@ export class VaultStore {
     unreadCount: number;
     pendingCelebration: UserNotificationRecord | null;
   } {
+    const matcher = this.getIdentityMatcher(userId);
     const list = (Array.isArray(this.state.userNotifications) ? this.state.userNotifications : []).filter(
-      (n) => n.userId === userId
+      (n) => matcher.matchesOwner(n.userId)
     );
     const unreadCount = list.filter((n) => !n.read).length;
     const pendingCelebration = list.find((n) => n.celebrationPending && !n.celebratedAt) || null;
@@ -4875,8 +4951,9 @@ export class VaultStore {
 
   markUserNotificationRead(userId: string, notificationId: string): boolean {
     if (!Array.isArray(this.state.userNotifications)) return false;
+    const matcher = this.getIdentityMatcher(userId);
     const found = this.state.userNotifications.find(
-      (n) => n.notificationId === notificationId && n.userId === userId
+      (n) => n.notificationId === notificationId && matcher.matchesOwner(n.userId)
     );
     if (!found) return false;
     found.read = true;
@@ -4886,9 +4963,10 @@ export class VaultStore {
 
   markAllUserNotificationsRead(userId: string): number {
     if (!Array.isArray(this.state.userNotifications)) return 0;
+    const matcher = this.getIdentityMatcher(userId);
     let updated = 0;
     for (const n of this.state.userNotifications) {
-      if (n.userId === userId && !n.read) {
+      if (matcher.matchesOwner(n.userId) && !n.read) {
         n.read = true;
         updated += 1;
       }
@@ -4899,8 +4977,9 @@ export class VaultStore {
 
   markUserNotificationCelebrated(userId: string, notificationId: string): boolean {
     if (!Array.isArray(this.state.userNotifications)) return false;
+    const matcher = this.getIdentityMatcher(userId);
     const found = this.state.userNotifications.find(
-      (n) => n.notificationId === notificationId && n.userId === userId
+      (n) => n.notificationId === notificationId && matcher.matchesOwner(n.userId)
     );
     if (!found) return false;
     found.celebrationPending = false;
@@ -5194,10 +5273,18 @@ export class VaultStore {
       params.transactionType ?? (link.targetType === 'file' || file ? 'file_earning' : 'link_earning');
     const cleanCountry = (params.country || 'IN').slice(0, 2).toUpperCase();
 
+    const owner =
+      this.findUserByAnyId(link.ownerId) || this.findUserByNormalizedEmail(link.ownerEmail);
+    const canonicalOwnerId = owner?.id || link.ownerId;
+    if (owner && link.ownerId !== owner.id) {
+      link.ownerId = owner.id;
+      link.ownerEmail = normalizeAccountEmail(owner.email);
+    }
+
     this.state.linkClicks.unshift({
       clickId: `clk_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
       shortCode: link.shortCode,
-      ownerId: link.ownerId,
+      ownerId: canonicalOwnerId,
       status: effectiveStatus,
       device: params.device || 'Desktop',
       browser: params.browser || 'Chrome',
@@ -5211,12 +5298,11 @@ export class VaultStore {
     }
 
     if (earnedPaise > 0) {
-      const owner = this.findUserByAnyId(link.ownerId);
       const canCredit = owner
         ? owner.status === 'active'
-        : Boolean(link.ownerId && link.ownerId !== 'platform-sample' && link.ownerId !== 'anonymous');
+        : Boolean(canonicalOwnerId && canonicalOwnerId !== 'platform-sample' && canonicalOwnerId !== 'anonymous');
       if (canCredit) {
-        const targetUid = owner?.id || link.ownerId;
+        const targetUid = canonicalOwnerId;
         this.creditUserWallet({
           userId: targetUid,
           amountPaise: earnedPaise,
@@ -5272,7 +5358,22 @@ export class VaultStore {
       this.state.uploadedFiles.find((f) => f.shortCode === params.shortCode) ||
       this.state.uploadedFiles.find((f) => f.fileId === params.fileId);
     const link = this.state.apiShortLinks.find((l) => l.shortCode === params.shortCode);
-    const resolvedOwnerId = file?.ownerId || link?.ownerId || params.ownerId;
+    const rawOwnerId = file?.ownerId || link?.ownerId || params.ownerId;
+    const owner =
+      this.findUserByAnyId(rawOwnerId) ||
+      this.findUserByNormalizedEmail(file?.ownerEmail || link?.ownerEmail);
+    const resolvedOwnerId = owner?.id || rawOwnerId;
+    if (owner) {
+      const normalizedEmail = normalizeAccountEmail(owner.email);
+      if (file && (file.ownerId !== owner.id || !file.ownerEmail)) {
+        file.ownerId = owner.id;
+        file.ownerEmail = normalizedEmail;
+      }
+      if (link && (link.ownerId !== owner.id || !link.ownerEmail)) {
+        link.ownerId = owner.id;
+        link.ownerEmail = normalizedEmail;
+      }
+    }
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -5369,7 +5470,6 @@ export class VaultStore {
     }
 
     if (earnedPaise > 0) {
-      const owner = this.findUserByAnyId(resolvedOwnerId);
       const canCredit = owner
         ? owner.status === 'active'
         : Boolean(
@@ -5379,7 +5479,7 @@ export class VaultStore {
           );
 
       if (canCredit) {
-        const targetUid = owner?.id || resolvedOwnerId;
+        const targetUid = resolvedOwnerId;
         this.creditUserWallet({
           userId: targetUid,
           amountPaise: earnedPaise,
@@ -5411,7 +5511,8 @@ export class VaultStore {
   }
 
   listUserLinkClicks(ownerId: string, limit = 100): StoredLinkClick[] {
-    return this.state.linkClicks.filter((c) => c.ownerId === ownerId).slice(0, limit);
+    const matcher = this.getIdentityMatcher(ownerId);
+    return this.state.linkClicks.filter((c) => matcher.matchesOwner(c.ownerId)).slice(0, limit);
   }
 
   // ==========================================
@@ -5482,7 +5583,10 @@ export class VaultStore {
   }): { ok: boolean; error?: string; message?: SupportMessageRecord } {
     const t = this.state.supportTickets.find((item) => item.ticketId === params.ticketId);
     if (!t) return { ok: false, error: 'Support ticket not found.' };
-    if (params.senderRole === 'user' && t.userId !== params.senderId) {
+    if (
+      params.senderRole === 'user' &&
+      !this.getIdentityMatcher(params.senderId).matchesOwner(t.userId, t.userEmail)
+    ) {
       return { ok: false, error: 'Forbidden.' };
     }
     const cleanBody = String(params.body || '').trim();
@@ -5530,9 +5634,11 @@ export class VaultStore {
   }
 
   listSupportTickets(userId?: string): SupportTicketSummary[] {
-    const list = userId
-      ? this.state.supportTickets.filter((t) => t.userId === userId)
-      : this.state.supportTickets;
+    if (!userId) return this.state.supportTickets.map((t) => this.toTicketSummary(t));
+    const matcher = this.getIdentityMatcher(userId);
+    const list = this.state.supportTickets.filter((t) =>
+      matcher.matchesOwner(t.userId, t.userEmail)
+    );
     return list.map((t) => this.toTicketSummary(t));
   }
 

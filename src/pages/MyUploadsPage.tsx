@@ -22,6 +22,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
+import { subscribeWalletUpdates } from '../lib/walletSync';
 import { formatBytes } from '../lib/core/fileValidator';
 import { shareShortLink } from '../lib/core/shareUtils';
 import { AppLink } from '../lib/router';
@@ -101,6 +102,9 @@ export function MyUploadsPage() {
 
   useEffect(() => {
     void loadFiles();
+    return subscribeWalletUpdates(() => {
+      void loadFiles();
+    });
   }, [loadFiles]);
 
   const handleCopy = async (shortCode: string) => {

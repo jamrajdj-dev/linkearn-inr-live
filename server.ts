@@ -1073,7 +1073,7 @@ async function startServer() {
       res.status(404).json({ error: 'Short link not found.' });
       return;
     }
-    if (existing.ownerId !== actor.uid && !actor.isAdmin) {
+    if (!vault.isOwnedByActor(existing.ownerId, actor.uid, actor.email, existing.ownerEmail) && !actor.isAdmin) {
       res.status(403).json({ error: 'You do not have permission to edit this short link.' });
       return;
     }
@@ -1115,7 +1115,7 @@ async function startServer() {
       res.status(404).json({ error: 'Short link not found.' });
       return;
     }
-    if (existing.ownerId !== actor.uid && !actor.isAdmin) {
+    if (!vault.isOwnedByActor(existing.ownerId, actor.uid, actor.email, existing.ownerEmail) && !actor.isAdmin) {
       res.status(403).json({ error: 'You do not have permission to delete this short link.' });
       return;
     }
@@ -1905,8 +1905,12 @@ async function startServer() {
       session.adImpressionsRecordedSteps.push(0);
     }
 
-    if (session.targetType === 'url' && !session.rewardCredited) {
+    let urlRewardCredited = false;
+    let urlCreditedPaise = 0;
+
+    if (session.targetType === 'url' && !session.rewardCredited && !usedUnlockSessionIds.has(session.sessionId)) {
       if (vault.getApiShortLinkByCode(shortCode)) {
+        usedUnlockSessionIds.add(session.sessionId);
         const ua = String(req.headers['user-agent'] || '');
         const device = /mobile|android|iphone/i.test(ua)
           ? 'Mobile'
@@ -1927,7 +1931,7 @@ async function startServer() {
           : session.fraudStatus === 'bot_blocked' || /bot|headless|proxy|anonymizer/i.test(session.fraudReason || '')
             ? 'bot_blocked'
             : 'duplicate';
-        vault.recordShortLinkClick({
+        const clickOutcome = vault.recordShortLinkClick({
           shortCode,
           status: clickStatus,
           device,
@@ -1937,6 +1941,8 @@ async function startServer() {
           enforceCooldown: true,
           transactionType: 'link_earning',
         });
+        urlRewardCredited = clickOutcome.earnedPaise > 0;
+        urlCreditedPaise = clickOutcome.earnedPaise;
         session.rewardCredited = true;
       }
     }
@@ -1985,6 +1991,8 @@ async function startServer() {
       finalConfig,
       ad,
       ads,
+      rewardCredited: urlRewardCredited,
+      creditedPaise: urlCreditedPaise,
       destination: {
         title: session.title,
         destinationUrl: session.destinationUrl,
@@ -2336,7 +2344,7 @@ async function startServer() {
       res.status(404).json({ error: 'Uploaded file not found.' });
       return;
     }
-    if (file.ownerId !== actor.uid && !actor.isAdmin) {
+    if (!vault.isOwnedByActor(file.ownerId, actor.uid, actor.email, file.ownerEmail) && !actor.isAdmin) {
       res.status(403).json({ error: 'Forbidden.' });
       return;
     }
@@ -2405,7 +2413,7 @@ async function startServer() {
       res.status(404).json({ error: 'Uploaded short link not found.' });
       return;
     }
-    if (file.ownerId !== actor.uid && !actor.isAdmin) {
+    if (!vault.isOwnedByActor(file.ownerId, actor.uid, actor.email, file.ownerEmail) && !actor.isAdmin) {
       res.status(403).json({ error: 'Forbidden.' });
       return;
     }
@@ -2442,7 +2450,7 @@ async function startServer() {
       res.status(404).json({ error: 'Uploaded short link not found.' });
       return;
     }
-    if (file.ownerId !== actor.uid && !actor.isAdmin) {
+    if (!vault.isOwnedByActor(file.ownerId, actor.uid, actor.email, file.ownerEmail) && !actor.isAdmin) {
       res.status(403).json({ error: 'Forbidden.' });
       return;
     }

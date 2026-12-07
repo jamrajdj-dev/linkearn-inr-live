@@ -31,6 +31,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
+import { subscribeWalletUpdates } from '../lib/walletSync';
 import { formatINR } from '../lib/core/economics';
 import { formatBytes } from '../lib/core/fileValidator';
 import { shareShortLink } from '../lib/core/shareUtils';
@@ -189,8 +190,12 @@ export function DashboardOverview({ analyticsMode = false }: { analyticsMode?: b
     };
 
     void loadOverview();
+    const unsub = subscribeWalletUpdates(() => {
+      void loadOverview();
+    });
     return () => {
       active = false;
+      unsub();
     };
   }, [authHeaders]);
 

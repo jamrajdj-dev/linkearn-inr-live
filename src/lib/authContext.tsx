@@ -30,6 +30,7 @@ import {
 import { resolveCanonicalSiteBase } from './core/brandSeoHtml';
 import { setAuthorizedDocumentTitle } from './core/titleGuard';
 import { setActiveSiteCurrency } from './core/economics';
+import { subscribeWalletUpdates } from './walletSync';
 import type {
   AdminAccountView,
   AdminSettings,
@@ -484,6 +485,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void refreshUserSession();
+    return subscribeWalletUpdates(() => {
+      void refreshUserSession();
+    });
   }, [refreshUserSession]);
 
   useEffect(() => {

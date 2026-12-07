@@ -17,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
+import { subscribeWalletUpdates } from '../lib/walletSync';
 import { buildCsv } from '../lib/core/sanitize';
 import { formatINR } from '../lib/core/economics';
 import { formatBytes } from '../lib/core/fileValidator';
@@ -116,6 +117,9 @@ export function LinksManager() {
 
   useEffect(() => {
     void loadServerLinks();
+    return subscribeWalletUpdates(() => {
+      void loadServerLinks();
+    });
   }, [loadServerLinks]);
 
   const shortenUrlValue = useCallback(
