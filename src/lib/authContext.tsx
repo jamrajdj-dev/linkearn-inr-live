@@ -28,6 +28,7 @@ import {
   setInMemoryUserToken,
 } from './sessionMemory';
 import { resolveCanonicalSiteBase } from './core/brandSeoHtml';
+import { setAuthorizedDocumentTitle } from './core/titleGuard';
 import { setActiveSiteCurrency } from './core/economics';
 import type {
   AdminAccountView,
@@ -352,7 +353,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       upsertHeadLink('link[rel="apple-touch-icon"]', 'apple-touch-icon', undefined, false);
     }
 
-    document.title = title;
+    setAuthorizedDocumentTitle(title, siteName);
     upsertHeadMeta('name', 'description', description);
     upsertHeadMeta('property', 'og:site_name', siteName);
     upsertHeadMeta('property', 'og:url', canonicalUrl);

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Megaphone } from 'lucide-react';
 import { parseAdEmbed, type ParsedAdScript } from '../lib/core/adEmbedParser';
 import { isShortLinkAdRoute, isShortLinkSiteAdPlacement } from '../lib/core/adRouteGuard';
+import { installDocumentTitleGuard } from '../lib/core/titleGuard';
 import { useRouter } from '../lib/router';
 import type { RedirectAdvertisement, SiteAdPlacement } from '../types/linkearn';
 
@@ -84,6 +85,7 @@ function ScriptOnlyAdInjector({
 
   useEffect(() => {
     if (typeof document === 'undefined' || !isAdExecutionAllowed()) return;
+    installDocumentTitleGuard();
     const body = document.body;
     if (!body || parsed.scripts.length === 0) return;
 
@@ -171,6 +173,8 @@ function VisibleHtmlEmbedCard({
       setHasContent(false);
       return;
     }
+
+    installDocumentTitleGuard();
 
     if (parsed.markupHtml) {
       const conflictId = parsed.containerIds.find((id) => {

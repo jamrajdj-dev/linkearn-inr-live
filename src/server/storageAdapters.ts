@@ -9,11 +9,12 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import type { VaultStore } from './vaultStore.ts';
+import { resolveUploadsDir } from './storagePaths.ts';
 
 export class LocalPrivateVaultStorage {
   readonly baseDir: string;
 
-  constructor(baseDir = path.resolve(process.cwd(), '.linkearn-uploads')) {
+  constructor(baseDir = resolveUploadsDir()) {
     this.baseDir = path.resolve(baseDir);
     fs.mkdirSync(this.baseDir, { recursive: true, mode: 0o700 });
   }

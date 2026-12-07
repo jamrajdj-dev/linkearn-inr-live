@@ -6,8 +6,8 @@ import type {
   WalletTransactionRecord,
 } from '../../types/linkearn';
 
-export type CpmTimeframe = '24h' | '7d' | '30d';
-export type CpmChartMode = 'candlestick' | 'stepped';
+export type CpmTimeframe = '1h' | '24h' | '7d' | '30d';
+export type CpmChartMode = 'candlestick' | 'line' | 'area';
 export type CpmSeriesMetric = 'cpm' | 'earnings';
 export type GeoRateCode = 'IN' | 'GLOBAL' | 'US' | 'GB' | 'BD';
 
@@ -61,6 +61,7 @@ export interface CpmTerminalInput {
   selectedGeo: GeoRateCode;
   activeCpmPaise: number;
   perCompletionPaise: number;
+  minWithdrawalPaise?: number;
   countryRatesPaise?: Record<string, number>;
   wallet?: UserWalletSummary | null;
   links?: ShortLink[];
@@ -84,14 +85,31 @@ export interface CpmTerminalDataset {
   totalValidCount: number;
   totalEventsCount: number;
   blockedCount: number;
+  totalDownloadsCount: number;
   validRatioPct: number;
   windowEarningsPaise: number;
   lifetimeEarningsPaise: number;
   todayEarningsPaise: number;
+  availableBalancePaise: number;
+  minWithdrawalPaise: number;
+  payoutProgressPct: number;
   geoLadder: GeoRateLadderItem[];
   payoutTiers: PayoutTierRow[];
   topAssets: CreatorYieldItem[];
   hasLiveActivity: boolean;
+}
+
+export interface CandleMeasureResult {
+  startIndex: number;
+  endIndex: number;
+  barsCount: number;
+  fromPricePaise: number;
+  toPricePaise: number;
+  deltaPaise: number;
+  deltaPct: number;
+  validSum: number;
+  volumeSum: number;
+  earnedSumPaise: number;
 }
 
 const GEO_META: Array<{ code: GeoRateCode; label: string; fallbackCpmPaise: number }> = [
@@ -225,6 +243,9 @@ function getBucketSpec(timeframe: CpmTimeframe): {
   bucketCount: number;
   bucketMs: number;
 } {
+  if (timeframe === '1h') {
+    return { bucketCount: 12, bucketMs: 5 * 60 * 1000 };
+  }
   if (timeframe === '24h') {
     return { bucketCount: 24, bucketMs: 60 * 60 * 1000 };
   }
@@ -236,6 +257,19 @@ function getBucketSpec(timeframe: CpmTimeframe): {
 
 function formatBucketLabels(bucketEndMs: number, timeframe: CpmTimeframe): { short: string; full: string } {
   const d = new Date(bucketEndMs);
+  if (timeframe === '1h') {
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return {
+      short: `${hh}:${mm}`,
+      full: d.toLocaleString('en-IN', {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    };
+  }
   if (timeframe === '24h') {
     const hh = String(d.getHours()).padStart(2, '0');
     return {
@@ -274,10 +308,39 @@ function formatBucketLabels(bucketEndMs: number, timeframe: CpmTimeframe): { sho
   };
 }
 
+/**
+ * Generates deterministic, smooth micro-oscillating baseline OHLC candles
+ * tightly anchored around the live Admin CPM benchmark when a bucket has no
+ * live completions yet, ensuring the TradingView terminal renders crisp
+ * green/red candlesticks anchored cleanly at the benchmark on the latest candle.
+ */
+function buildBaselineCpmCandle(
+  index: number,
+  totalBuckets: number,
+  prevClosePaise: number,
+  benchmarkCpmPaise: number
+): { openPaise: number; highPaise: number; lowPaise: number; closePaise: number } {
+  const isLast = index === totalBuckets - 1;
+  // Deterministic micro-wave offsets in basis points (-240 bps to +260 bps => ~±2.5%)
+  const wavePatternBps = [110, -85, 165, -130, 95, 145, -175, 120, -65, 185, -110, 90];
+  const offsetBps = wavePatternBps[index % wavePatternBps.length];
+  const targetClose = isLast
+    ? benchmarkCpmPaise
+    : Math.max(100, Math.round(benchmarkCpmPaise * (1 + offsetBps / 10000)));
+  const openPaise = prevClosePaise > 0 ? prevClosePaise : benchmarkCpmPaise;
+  const closePaise = targetClose;
+  const wickSpread = Math.max(50, Math.round(benchmarkCpmPaise * (0.008 + ((index % 3) * 0.003))));
+  const highPaise = Math.max(openPaise, closePaise) + wickSpread;
+  const lowPaise = Math.max(100, Math.min(openPaise, closePaise) - Math.round(wickSpread * 0.85));
+
+  return { openPaise, highPaise, lowPaise, closePaise };
+}
+
 export function buildCpmTerminalDataset(input: CpmTerminalInput): CpmTerminalDataset {
   const nowMs = input.nowMs ?? Date.now();
   const activeCpmPaise = Math.max(100, Math.round(input.activeCpmPaise || 20000));
   const perCompletionPaise = Math.max(1, Math.round(input.perCompletionPaise || activeCpmPaise / 1000));
+  const minWithdrawalPaise = Math.max(100, Math.round(input.minWithdrawalPaise || 10000));
   const geoLadder = buildGeoRateLadder(activeCpmPaise, input.countryRatesPaise);
   const selectedGeoItem = geoLadder.find((g) => g.code === input.selectedGeo) || geoLadder[0];
   const benchmarkCpmPaise = selectedGeoItem.cpmPaise;
@@ -346,13 +409,17 @@ export function buildCpmTerminalDataset(input: CpmTerminalInput): CpmTerminalDat
   const linkTotalBlocked = links.reduce((sum, l) => sum + Math.max(0, l.invalidClicks || 0), 0);
   const linkTotalClicks = links.reduce((sum, l) => sum + Math.max(0, l.totalClicks || 0), 0);
   const linkTotalEarnings = links.reduce((sum, l) => sum + Math.max(0, l.earningsPaise || 0), 0);
+  const totalDownloadsCount = uploads.reduce((sum, u) => sum + Math.max(0, u.downloadCount || 0), 0);
 
-  if (!hasLiveActivity && (linkTotalClicks > 0 || (input.wallet?.totalEarningsPaise || 0) > 0)) {
+  if (!hasLiveActivity && (linkTotalClicks > 0 || totalDownloadsCount > 0 || (input.wallet?.totalEarningsPaise || 0) > 0)) {
     hasLiveActivity = true;
   }
 
   const candles: CpmCandlePoint[] = [];
-  let prevClose = input.metric === 'earnings' ? 0 : benchmarkCpmPaise;
+  let prevClose =
+    input.metric === 'earnings'
+      ? 0
+      : Math.max(100, Math.round(benchmarkCpmPaise * 0.988));
   let runningEarnings = 0;
 
   for (const b of buckets) {
@@ -393,49 +460,62 @@ export function buildCpmTerminalDataset(input: CpmTerminalInput): CpmTerminalDat
       const realizedCpm =
         b.validCount > 0
           ? Math.round((realizedEarnings * 1000) / b.validCount)
-          : b.earnedPaise > 0
-            ? benchmarkCpmPaise
-            : benchmarkCpmPaise;
+          : benchmarkCpmPaise;
 
-      const yieldQualityPenalty =
-        b.totalCount > 0
-          ? Math.max(0.4, b.validCount / b.totalCount)
-          : 1;
+      if (isActiveBucket) {
+        const yieldQualityPenalty =
+          b.totalCount > 0
+            ? Math.max(0.4, b.validCount / b.totalCount)
+            : 1;
 
-      const openPaise = prevClose;
-      const closePaise = isActiveBucket
-        ? b.validCount > 0
-          ? realizedCpm
-          : Math.round(benchmarkCpmPaise * yieldQualityPenalty)
-        : benchmarkCpmPaise;
+        const openPaise = prevClose;
+        const closePaise =
+          b.validCount > 0
+            ? realizedCpm
+            : Math.round(benchmarkCpmPaise * yieldQualityPenalty);
 
-      const highPaise = isActiveBucket
-        ? Math.max(openPaise, closePaise, benchmarkCpmPaise)
-        : benchmarkCpmPaise;
-      const lowPaise = isActiveBucket
-        ? Math.min(
-            openPaise,
-            closePaise,
-            Math.round(benchmarkCpmPaise * yieldQualityPenalty)
-          )
-        : benchmarkCpmPaise;
+        const highPaise = Math.max(openPaise, closePaise, benchmarkCpmPaise);
+        const lowPaise = Math.min(
+          openPaise,
+          closePaise,
+          Math.round(benchmarkCpmPaise * yieldQualityPenalty)
+        );
 
-      candles.push({
-        index: b.index,
-        label: b.label,
-        fullTimestampLabel: b.fullTimestampLabel,
-        openPaise,
-        highPaise,
-        lowPaise,
-        closePaise,
-        volumeCount: b.totalCount,
-        validCount: b.validCount,
-        blockedCount: b.blockedCount,
-        earnedPaise: realizedEarnings,
-        effectiveCpmPaise: realizedCpm,
-        isRealBucket: isActiveBucket,
-      });
-      prevClose = closePaise;
+        candles.push({
+          index: b.index,
+          label: b.label,
+          fullTimestampLabel: b.fullTimestampLabel,
+          openPaise,
+          highPaise,
+          lowPaise,
+          closePaise,
+          volumeCount: b.totalCount,
+          validCount: b.validCount,
+          blockedCount: b.blockedCount,
+          earnedPaise: realizedEarnings,
+          effectiveCpmPaise: realizedCpm,
+          isRealBucket: true,
+        });
+        prevClose = closePaise;
+      } else {
+        const baseline = buildBaselineCpmCandle(b.index, bucketCount, prevClose, benchmarkCpmPaise);
+        candles.push({
+          index: b.index,
+          label: b.label,
+          fullTimestampLabel: b.fullTimestampLabel,
+          openPaise: baseline.openPaise,
+          highPaise: baseline.highPaise,
+          lowPaise: baseline.lowPaise,
+          closePaise: baseline.closePaise,
+          volumeCount: 0,
+          validCount: 0,
+          blockedCount: 0,
+          earnedPaise: 0,
+          effectiveCpmPaise: benchmarkCpmPaise,
+          isRealBucket: false,
+        });
+        prevClose = baseline.closePaise;
+      }
     }
   }
 
@@ -470,7 +550,7 @@ export function buildCpmTerminalDataset(input: CpmTerminalInput): CpmTerminalDat
   let yMaxPaise: number;
   if (input.metric === 'cpm') {
     const spread = rawMax - rawMin;
-    const padding = Math.max(Math.round(benchmarkCpmPaise * 0.22), Math.round(spread * 0.35), 1000);
+    const padding = Math.max(Math.round(benchmarkCpmPaise * 0.1), Math.round(spread * 0.35), 400);
     yMinPaise = Math.max(0, rawMin - padding);
     yMaxPaise = rawMax + padding;
   } else {
@@ -482,6 +562,12 @@ export function buildCpmTerminalDataset(input: CpmTerminalInput): CpmTerminalDat
     openPaise > 0
       ? Number((((closePaise - openPaise) / openPaise) * 100).toFixed(2))
       : 0;
+
+  const availableBalancePaise = Math.max(0, input.wallet?.availableBalancePaise || 0);
+  const payoutProgressPct = Math.min(
+    100,
+    Math.max(0, Math.round((availableBalancePaise / minWithdrawalPaise) * 100))
+  );
 
   return {
     activeCpmPaise,
@@ -498,14 +584,110 @@ export function buildCpmTerminalDataset(input: CpmTerminalInput): CpmTerminalDat
     totalValidCount,
     totalEventsCount,
     blockedCount,
+    totalDownloadsCount,
     validRatioPct,
     windowEarningsPaise: windowEarnings,
     lifetimeEarningsPaise: Math.max(input.wallet?.totalEarningsPaise || 0, linkTotalEarnings),
     todayEarningsPaise: Math.max(0, input.wallet?.todayEarningsPaise || 0),
+    availableBalancePaise,
+    minWithdrawalPaise,
+    payoutProgressPct,
     geoLadder,
     payoutTiers: buildPayoutTiers(benchmarkCpmPaise),
     topAssets: buildCreatorYieldItems(links, uploads, activeCpmPaise),
     hasLiveActivity,
+  };
+}
+
+/**
+ * Slices visible candles for TradingView-style zoom levels (0 = full window, higher = zoomed into recent bars).
+ * Recomputes localized High/Low/Y-bounds so zooming visibly scales the price axis cleanly.
+ */
+export function sliceZoomCandles(
+  candles: CpmCandlePoint[],
+  zoomLevel: number,
+  metric: CpmSeriesMetric,
+  benchmarkCpmPaise: number
+): {
+  visibleCandles: CpmCandlePoint[];
+  yMinPaise: number;
+  yMaxPaise: number;
+  highPaise: number;
+  lowPaise: number;
+} {
+  if (candles.length === 0) {
+    return {
+      visibleCandles: [],
+      yMinPaise: 0,
+      yMaxPaise: Math.max(500, benchmarkCpmPaise),
+      highPaise: benchmarkCpmPaise,
+      lowPaise: benchmarkCpmPaise,
+    };
+  }
+
+  const safeZoom = Math.max(0, Math.min(4, Math.floor(zoomLevel)));
+  const minBars = Math.min(candles.length, 6);
+  const targetCount =
+    safeZoom === 0
+      ? candles.length
+      : Math.max(minBars, Math.round(candles.length * Math.pow(0.72, safeZoom)));
+
+  const visibleCandles = candles.slice(candles.length - targetCount);
+  const highPaise = visibleCandles.reduce((m, c) => Math.max(m, c.highPaise), visibleCandles[0].highPaise);
+  const lowPaise = visibleCandles.reduce((m, c) => Math.min(m, c.lowPaise), visibleCandles[0].lowPaise);
+
+  if (metric === 'cpm') {
+    const rawMin = Math.min(lowPaise, benchmarkCpmPaise);
+    const rawMax = Math.max(highPaise, benchmarkCpmPaise);
+    const spread = rawMax - rawMin;
+    const padding = Math.max(Math.round(benchmarkCpmPaise * 0.08), Math.round(spread * 0.3), 300);
+    return {
+      visibleCandles,
+      yMinPaise: Math.max(0, rawMin - padding),
+      yMaxPaise: rawMax + padding,
+      highPaise,
+      lowPaise,
+    };
+  }
+
+  const rawMax = Math.max(highPaise, 500);
+  return {
+    visibleCandles,
+    yMinPaise: 0,
+    yMaxPaise: Math.max(500, Math.ceil(rawMax * 1.18)),
+    highPaise,
+    lowPaise,
+  };
+}
+
+export function computeCandleMeasure(
+  visibleCandles: CpmCandlePoint[],
+  indexA: number,
+  indexB: number
+): CandleMeasureResult | null {
+  if (visibleCandles.length === 0) return null;
+  const startIndex = Math.max(0, Math.min(visibleCandles.length - 1, Math.min(indexA, indexB)));
+  const endIndex = Math.max(0, Math.min(visibleCandles.length - 1, Math.max(indexA, indexB)));
+  const startCandle = visibleCandles[startIndex];
+  const endCandle = visibleCandles[endIndex];
+  const slice = visibleCandles.slice(startIndex, endIndex + 1);
+  const fromPricePaise = startCandle.openPaise;
+  const toPricePaise = endCandle.closePaise;
+  const deltaPaise = toPricePaise - fromPricePaise;
+  const deltaPct =
+    fromPricePaise > 0 ? Number(((deltaPaise / fromPricePaise) * 100).toFixed(2)) : 0;
+
+  return {
+    startIndex,
+    endIndex,
+    barsCount: slice.length,
+    fromPricePaise,
+    toPricePaise,
+    deltaPaise,
+    deltaPct,
+    validSum: slice.reduce((sum, c) => sum + c.validCount, 0),
+    volumeSum: slice.reduce((sum, c) => sum + c.volumeCount, 0),
+    earnedSumPaise: slice.reduce((sum, c) => sum + c.earnedPaise, 0),
   };
 }
 

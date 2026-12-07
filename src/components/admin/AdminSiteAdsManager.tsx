@@ -1,5 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Eye, EyeOff, Globe, ImagePlus, Megaphone, Pencil, Plus, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Eye,
+  EyeOff,
+  Globe,
+  ImagePlus,
+  Megaphone,
+  Pencil,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { useAuth } from '../../lib/authContext';
 import { useToast } from '../ToastProvider';
 import { detectPastedAdSnippet, parseAdEmbed } from '../../lib/core/adEmbedParser';
@@ -20,6 +33,22 @@ const PLACEMENT_OPTIONS: Array<{ id: SiteAdPlacement; label: string; hint: strin
   },
 ];
 
+function classifyAdSlotKind(ad: RedirectAdvertisement): string {
+  if (ad.adType === 'sponsor_card') return 'Smartlink';
+  if (ad.adType === 'image_banner') return 'Image Banner';
+  if (ad.adType === 'banner') return 'Banner';
+  if (ad.adType === 'native') return 'Native Ad';
+  if (ad.adType === 'script_notice') return 'Notice';
+  if (ad.adType === 'html_embed') {
+    const parsed = parseAdEmbed(ad.customHtml || '');
+    if (parsed.scripts.length > 0 && !parsed.hasVisibleMarkup) {
+      return 'Social Bar / Popunder Script';
+    }
+    return 'Native Embed / Script';
+  }
+  return ad.adType;
+}
+
 export function AdminSiteAdsManager({
   canWrite,
   initialAds,
@@ -37,12 +66,15 @@ export function AdminSiteAdsManager({
   const [ads, setAds] = useState<RedirectAdvertisement[]>(initialAds || []);
   const [loading, setLoading] = useState(!initialAds);
   const [saving, setSaving] = useState(false);
+  const [reorderingId, setReorderingId] = useState<string | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
 
   const [editingAdId, setEditingAdId] = useState<string | null>(null);
   const [adTitle, setAdTitle] = useState('');
   const [adType, setAdType] = useState<RedirectAdvertisement['adType']>('sponsor_card');
+  const [adWebsiteSource, setAdWebsiteSource] = useState(activeDomain);
   const [adPlacementLabel, setAdPlacementLabel] = useState('Sponsored Partner');
+  const [adSlotOrder, setAdSlotOrder] = useState<number>(Math.max(1, (initialAds?.length || 0) + 1));
   const [adHeadline, setAdHeadline] = useState('');
   const [adBody, setAdBody] = useState('');
   const [adCta, setAdCta] = useState('Visit Partner');
@@ -66,6 +98,7 @@ export function AdminSiteAdsManager({
         const data = await res.json();
         const list = Array.isArray(data.ads) ? (data.ads as RedirectAdvertisement[]) : [];
         setAds(list);
+        setAdSlotOrder((prev) => (editingAdId ? prev : Math.max(1, list.length + 1)));
         onChanged?.(list);
       }
     } catch {
@@ -73,22 +106,27 @@ export function AdminSiteAdsManager({
     } finally {
       setLoading(false);
     }
-  }, [onChanged, pushToast]);
+  }, [editingAdId, onChanged, pushToast]);
 
   useEffect(() => {
     if (initialAds) {
       setAds(initialAds);
+      if (!editingAdId) {
+        setAdSlotOrder(Math.max(1, initialAds.length + 1));
+      }
       setLoading(false);
     } else {
       void loadAds();
     }
-  }, [initialAds, loadAds]);
+  }, [editingAdId, initialAds, loadAds]);
 
-  const resetForm = () => {
+  const resetForm = (nextCount = ads.length) => {
     setEditingAdId(null);
     setAdTitle('');
     setAdType('sponsor_card');
+    setAdWebsiteSource(activeDomain);
     setAdPlacementLabel('Sponsored Partner');
+    setAdSlotOrder(Math.max(1, nextCount + 1));
     setAdHeadline('');
     setAdBody('');
     setAdCta('Visit Partner');
@@ -124,11 +162,13 @@ export function AdminSiteAdsManager({
     }
   };
 
-  const startEdit = (ad: RedirectAdvertisement) => {
+  const startEdit = (ad: RedirectAdvertisement, fallbackSlot: number) => {
     setEditingAdId(ad.adId);
     setAdTitle(ad.title);
     setAdType(ad.adType);
+    setAdWebsiteSource(ad.websiteSource || activeDomain);
     setAdPlacementLabel(ad.placementLabel || 'Sponsored');
+    setAdSlotOrder(ad.slotOrder && ad.slotOrder > 0 ? ad.slotOrder : fallbackSlot);
     setAdHeadline(ad.headline || '');
     setAdBody(ad.bodyText || '');
     setAdCta(ad.ctaText || 'Visit Partner');
@@ -203,6 +243,8 @@ export function AdminSiteAdsManager({
         body: JSON.stringify({
           title: adTitle,
           adType,
+          websiteSource: adWebsiteSource.trim() || activeDomain,
+          slotOrder: Number.isFinite(adSlotOrder) && adSlotOrder > 0 ? Math.floor(adSlotOrder) : undefined,
           placements: cleanPlacements,
           placementLabel: adPlacementLabel,
           headline: adHeadline || adTitle,
@@ -223,7 +265,7 @@ export function AdminSiteAdsManager({
         return;
       }
       pushToast(editingAdId ? 'Advertisement updated.' : 'Advertisement published.', 'success');
-      resetForm();
+      resetForm(editingAdId ? ads.length : ads.length + 1);
       await loadAds();
     } catch {
       pushToast('Network error saving advertisement.', 'error');
@@ -252,6 +294,30 @@ export function AdminSiteAdsManager({
     }
   };
 
+  const handleReorder = async (adId: string, direction: 'up' | 'down') => {
+    if (!canWrite) return;
+    setReorderingId(adId);
+    try {
+      const res = await apiFetch(`/api/admin/redirect/ads/${encodeURIComponent(adId)}/reorder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ direction }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && Array.isArray(data?.ads)) {
+        setAds(data.ads as RedirectAdvertisement[]);
+        onChanged?.(data.ads as RedirectAdvertisement[]);
+      } else {
+        pushToast(data?.error || 'Unable to reorder slot.', 'error');
+      }
+    } catch {
+      pushToast('Network error reordering slot.', 'error');
+    } finally {
+      setReorderingId(null);
+    }
+  };
+
   const handleDelete = async (adId: string) => {
     if (!canWrite) return;
     const res = await apiFetch(`/api/admin/redirect/ads/${encodeURIComponent(adId)}`, {
@@ -260,7 +326,7 @@ export function AdminSiteAdsManager({
     });
     if (res.ok) {
       pushToast('Advertisement deleted.', 'success');
-      if (editingAdId === adId) resetForm();
+      if (editingAdId === adId) resetForm(Math.max(0, ads.length - 1));
       await loadAds();
     } else {
       pushToast('Failed to delete advertisement.', 'error');
@@ -293,14 +359,14 @@ export function AdminSiteAdsManager({
               </span>
             </div>
             <p className="text-[11px] text-slate-600 dark:text-slate-300">
-              Main homepage (/), public pages, user dashboard, and admin panels stay completely ad-free. Partner ads execute exclusively inside shortened link gates (/go/*, /r/*, /s/*, /d/*, Steps 1–8) and Final Download pages (/download/*).
+              Main homepage (/), public pages, user dashboard, and admin panels stay completely ad-free. Partner ads execute in Slot 1 → Slot {Math.max(1, ads.length)} order exclusively inside shortened link gates (/go/*, /r/*, /s/*, /d/*, Steps 1–8) and Final Download pages (/download/*), with browser tab titles locked to {activeSiteName}.
             </p>
           </div>
         </div>
         <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/80 dark:bg-[#120e1f] border border-emerald-500/25 font-mono text-[11px] text-slate-700 dark:text-slate-200 shrink-0">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
           <span>
-            {activeCount} Active / {ads.length} Total
+            {activeCount} Active / {ads.length} Slots
           </span>
         </div>
       </div>
@@ -313,15 +379,15 @@ export function AdminSiteAdsManager({
           <div>
             <h3 className="font-display text-base font-bold flex items-center gap-2">
               <Megaphone className="w-4 h-4 text-[#8a2be2]" />
-              <span>{editingAdId ? 'Edit Short-Link Ad' : 'Add New Short-Link Ad'}</span>
+              <span>{editingAdId ? 'Edit Short-Link Slot' : 'Add New Short-Link Slot'}</span>
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-[#8b849b]">
               Add Smartlink URLs, Popunder/Social Bar scripts, banners, or custom HTML for {activeDomain} link &amp; download gates.
             </p>
           </div>
           {editingAdId && (
-            <button type="button" onClick={resetForm} className="text-[#3977FF] font-semibold shrink-0">
-              + New Ad
+            <button type="button" onClick={() => resetForm()} className="text-[#3977FF] font-semibold shrink-0">
+              + New Slot
             </button>
           )}
         </div>
@@ -350,19 +416,35 @@ export function AdminSiteAdsManager({
           />
         </div>
 
-        <div>
-          <label htmlFor="site-ad-title" className="block font-medium mb-1">
-            Internal Ad Title
-          </label>
-          <input
-            id="site-ad-title"
-            type="text"
-            required
-            value={adTitle}
-            onChange={(e) => setAdTitle(e.target.value)}
-            placeholder="e.g., Bauval Native Banner (Zone 21) or Smartlink"
-            className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]"
-          />
+        <div className="grid grid-cols-4 gap-3">
+          <div className="col-span-3">
+            <label htmlFor="site-ad-title" className="block font-medium mb-1">
+              Internal Ad Title
+            </label>
+            <input
+              id="site-ad-title"
+              type="text"
+              required
+              value={adTitle}
+              onChange={(e) => setAdTitle(e.target.value)}
+              placeholder="e.g., Bauval Native Banner (Zone 21)"
+              className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]"
+            />
+          </div>
+          <div>
+            <label htmlFor="site-ad-slot-order" className="block font-medium mb-1">
+              Slot #
+            </label>
+            <input
+              id="site-ad-slot-order"
+              type="number"
+              min={1}
+              max={99}
+              value={adSlotOrder}
+              onChange={(e) => setAdSlotOrder(Math.max(1, Number(e.target.value || 1)))}
+              className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono text-center"
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -397,6 +479,23 @@ export function AdminSiteAdsManager({
               className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]"
             />
           </div>
+        </div>
+
+        <div>
+          <label htmlFor="site-ad-website-source" className="block font-medium mb-1">
+            Website / Source
+          </label>
+          <input
+            id="site-ad-website-source"
+            type="text"
+            value={adWebsiteSource}
+            onChange={(e) => setAdWebsiteSource(e.target.value)}
+            placeholder={`e.g., ${activeDomain} or ${activeDomain} · Adsterra`}
+            className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono text-[11px]"
+          />
+          <p className="mt-1 text-[10px] text-slate-500 dark:text-[#8b849b]">
+            Editable target website / ad network label shown alongside this slot (default: {activeDomain}).
+          </p>
         </div>
 
         {adType === 'html_embed' ? (
@@ -583,7 +682,7 @@ export function AdminSiteAdsManager({
             className="le-btn-shine w-full h-10 inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-[#8a2be2] to-[#3977ff] text-white font-semibold"
           >
             <Plus className="w-4 h-4" />
-            <span>{saving ? 'Saving...' : editingAdId ? 'Update Short-Link Ad' : 'Publish Short-Link Ad'}</span>
+            <span>{saving ? 'Saving...' : editingAdId ? 'Update Short-Link Slot' : 'Publish Short-Link Slot'}</span>
           </button>
         )}
       </form>
@@ -591,10 +690,10 @@ export function AdminSiteAdsManager({
       <div className="lg:col-span-7 bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-base font-bold">
-            Short-Link &amp; Download Ads ({ads.length})
+            Short-Link &amp; Download Ad Slots ({ads.length})
           </h3>
           <span className="font-mono text-[11px] text-slate-500 dark:text-[#8b849b]">
-            Domain: {activeDomain}
+            Website: {activeSiteName} · {activeDomain}
           </span>
         </div>
         {loading ? (
@@ -605,7 +704,8 @@ export function AdminSiteAdsManager({
           </p>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-[#2a2342]">
-            {ads.map((ad) => {
+            {ads.map((ad, index) => {
+              const slotNum = ad.slotOrder && ad.slotOrder > 0 ? ad.slotOrder : index + 1;
               const embedSummary =
                 ad.adType === 'html_embed' ? parseAdEmbed(ad.customHtml || '').summaryLabel : '';
               const snippetPreview =
@@ -613,10 +713,21 @@ export function AdminSiteAdsManager({
                   ? (ad.customHtml || '').replace(/\s+/g, ' ').trim()
                   : ad.targetUrl || ad.headline;
               const normalizedPlacements = filterShortLinkPlacements(ad.placements);
+              const kindLabel = classifyAdSlotKind(ad);
               return (
-                <div key={ad.adId} className="py-3.5 flex flex-wrap items-start justify-between gap-3">
+                <div
+                  key={ad.adId}
+                  data-testid={`admin-ad-row-${ad.adId}`}
+                  className="py-3.5 flex flex-wrap items-start justify-between gap-3"
+                >
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        data-testid={`ad-slot-badge-${ad.adId}`}
+                        className="px-2 py-0.5 rounded bg-[#8a2be2]/15 text-[#7c3aed] dark:text-[#d8b4fe] font-mono text-[10px] font-bold"
+                      >
+                        Slot {slotNum}
+                      </span>
                       <span className="font-semibold text-sm">{ad.title}</span>
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
@@ -628,10 +739,13 @@ export function AdminSiteAdsManager({
                         {ad.active ? 'Active' : 'Paused'}
                       </span>
                       <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-[#120e1f] font-mono text-[10px]">
-                        {ad.adType}
+                        {kindLabel}
                       </span>
-                      <span className="px-2 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 font-mono text-[10px]">
-                        {activeDomain}
+                      <span
+                        data-testid={`ad-website-source-${ad.adId}`}
+                        className="px-2 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 font-mono text-[10px]"
+                      >
+                        Website / Source: {ad.websiteSource || activeDomain}
                       </span>
                     </div>
                     <p className="text-slate-600 dark:text-[#8b849b] truncate">
@@ -655,6 +769,26 @@ export function AdminSiteAdsManager({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
+                        disabled={index === 0 || reorderingId === ad.adId}
+                        onClick={() => void handleReorder(ad.adId, 'up')}
+                        aria-label={`Move ${ad.title} up`}
+                        title="Move Slot Up"
+                        className="inline-flex items-center justify-center w-7 h-7 rounded border border-slate-200 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] disabled:opacity-35"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={index === ads.length - 1 || reorderingId === ad.adId}
+                        onClick={() => void handleReorder(ad.adId, 'down')}
+                        aria-label={`Move ${ad.title} down`}
+                        title="Move Slot Down"
+                        className="inline-flex items-center justify-center w-7 h-7 rounded border border-slate-200 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] disabled:opacity-35"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void handleToggleActive(ad)}
                         aria-label={ad.active ? `Pause ${ad.title}` : `Activate ${ad.title}`}
                         title={ad.active ? 'Pause ad' : 'Activate ad'}
@@ -665,7 +799,7 @@ export function AdminSiteAdsManager({
                       </button>
                       <button
                         type="button"
-                        onClick={() => startEdit(ad)}
+                        onClick={() => startEdit(ad, slotNum)}
                         aria-label={`Edit ${ad.title}`}
                         className="inline-flex items-center gap-1 px-2 py-1.5 rounded border border-slate-200 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] text-[11px] font-medium"
                       >
@@ -692,3 +826,4 @@ export function AdminSiteAdsManager({
     </div>
   );
 }
+

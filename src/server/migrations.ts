@@ -17,7 +17,7 @@ export interface VaultMigrationRecord {
   appliedAt: string;
 }
 
-export const CURRENT_VAULT_SCHEMA_VERSION = 20;
+export const CURRENT_VAULT_SCHEMA_VERSION = 21;
 
 interface MigrationStep {
   version: number;
@@ -615,6 +615,37 @@ const MIGRATIONS: MigrationStep[] = [
       }
       if (!rawFavicon || isLegacyBrandUrl(rawFavicon)) {
         state.websiteSettings.faviconUrl = '/assets/linkearn-icon.png';
+      }
+    },
+  },
+  {
+    version: 21,
+    id: '021_ad_slot_order_and_gmail_persistence',
+    description:
+      'Ensure sequential Slot 1..N ordering on short-link advertisements and normalize LinkEarn brand & domain.',
+    apply: (state) => {
+      if (state.websiteSettings) {
+        const currentSite = String(state.websiteSettings.siteName || '').trim();
+        if (!currentSite || /^linkeam$/i.test(currentSite)) {
+          state.websiteSettings.siteName = 'LinkEarn';
+        }
+        const currentDomain = normalizeSiteDomain(state.websiteSettings.siteDomain);
+        state.websiteSettings.siteDomain =
+          !currentDomain || currentDomain === 'linkeam.qd.je'
+            ? DEFAULT_SITE_DOMAIN
+            : currentDomain;
+      }
+      if (Array.isArray(state.redirectAds)) {
+        state.redirectAds.sort((a, b) => {
+          const ao = typeof a.slotOrder === 'number' && a.slotOrder > 0 ? a.slotOrder : Number.MAX_SAFE_INTEGER;
+          const bo = typeof b.slotOrder === 'number' && b.slotOrder > 0 ? b.slotOrder : Number.MAX_SAFE_INTEGER;
+          if (ao !== bo) return ao - bo;
+          return Date.parse(a.createdAt || '') - Date.parse(b.createdAt || '');
+        });
+        state.redirectAds.forEach((ad, idx) => {
+          ad.slotOrder = idx + 1;
+          ad.placements = filterShortLinkPlacements(ad.placements);
+        });
       }
     },
   },

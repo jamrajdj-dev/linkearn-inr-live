@@ -1,18 +1,29 @@
 import React, { useState } from 'react';
 import {
   Ban,
+  Calendar,
   CheckCircle2,
   Copy,
   Eye,
   KeyRound,
+  Mail,
+  MessageCircle,
   MinusCircle,
+  Phone,
   PlusCircle,
   Search,
   ShieldAlert,
   UserCheck,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
+import {
+  buildMailtoHref,
+  buildTelHref,
+  buildWhatsAppHref,
+  formatSignupDate,
+} from '../../lib/core/contactLinks';
 import { formatINR, getActiveSiteCurrency, getCurrencyMeta } from '../../lib/core/economics';
 import { useToast } from '../../components/ToastProvider';
 import { apiFetch } from '../../lib/sessionMemory';
@@ -99,6 +110,16 @@ export function AdminUsersWalletsSection({
       pushToast('Network error loading user details.', 'error');
     } finally {
       setInspectLoading(false);
+    }
+  };
+
+  const copyContactValue = async (value: string, label: string) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      pushToast(`${label} copied: ${value}`, 'success');
+    } catch {
+      pushToast(`${label}: ${value}`, 'info');
     }
   };
 
@@ -244,7 +265,25 @@ export function AdminUsersWalletsSection({
   return (
     <div className="space-y-6">
       {mode === 'users' ? (
-        <div className="le-glow-card bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-xl p-5 space-y-4">
+        <div
+          data-testid="admin-users-subscribers-section"
+          className="le-glow-card bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-xl p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-[#2a2342] pb-3.5">
+            <div>
+              <h2 className="font-display text-base font-bold flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#8a2be2]" />
+                <span>Users / Subscribers</span>
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-[#8b849b]">
+                Registered accounts stored in server database with Name, Gmail/Email, Phone Number, Sign-up Date, Current Balance, and one-click Mail / Call / WhatsApp contact actions.
+              </p>
+            </div>
+            <span className="text-xs text-slate-500 font-mono">
+              Showing {filteredUsers.length} of {users.length} subscribers
+            </span>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative">
@@ -270,41 +309,123 @@ export function AdminUsersWalletsSection({
                 <option value="deleted">Deleted</option>
               </select>
             </div>
-            <span className="text-xs text-slate-500 font-mono">
-              Showing {filteredUsers.length} of {users.length} users
-            </span>
           </div>
 
           {filteredUsers.length === 0 ? (
-            <p className="text-xs text-slate-500 py-8 text-center">No matching users found.</p>
+            <p className="text-xs text-slate-500 py-8 text-center">No matching subscribers found.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-[#2a2342] text-slate-500">
-                    <th className="py-2.5 pr-3">Publisher</th>
-                    <th className="py-2.5 pr-3">Contact</th>
+                    <th className="py-2.5 pr-3">Subscriber</th>
+                    <th className="py-2.5 pr-3">Email &amp; Phone (Direct Contact)</th>
+                    <th className="py-2.5 pr-3">Signed Up</th>
                     <th className="py-2.5 pr-3">Activity</th>
                     <th className="py-2.5 pr-3">Status</th>
-                    <th className="py-2.5 pr-3 text-right">Available ({getActiveSiteCurrency()})</th>
+                    <th className="py-2.5 pr-3 text-right">Balance ({getActiveSiteCurrency()})</th>
                     <th className="py-2.5 text-right">Controls</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-[#2a2342]">
-                  {filteredUsers.map((u) => (
-                    <tr key={u.id} className="hover:bg-slate-50/70 dark:hover:bg-[#120e1f]/60">
-                      <td className="py-3 pr-3">
+                  {filteredUsers.map((u) => {
+                    const mailHref = buildMailtoHref(u.email, `LinkEarn Support — ${u.fullName}`);
+                    const telHref = buildTelHref(u.mobileNumber);
+                    const waHref = buildWhatsAppHref(
+                      u.mobileNumber,
+                      `Hello ${u.fullName}, contacting you from LinkEarn Support.`
+                    );
+                    return (
+                    <tr
+                      key={u.id}
+                      data-testid={`admin-user-row-${u.id}`}
+                      className="hover:bg-slate-50/70 dark:hover:bg-[#120e1f]/60 align-top"
+                    >
+                      <td className="py-3 pr-3 whitespace-nowrap">
                         <p className="font-semibold text-slate-900 dark:text-white">{u.fullName}</p>
                         <p className="font-mono text-[#3977ff]">@{u.username}</p>
                       </td>
-                      <td className="py-3 pr-3">
-                        <p className="text-slate-700 dark:text-slate-300">{u.email}</p>
-                        <p className="text-[11px] font-mono text-slate-500">{u.mobileNumber || '—'}</p>
+                      <td className="py-3 pr-3 space-y-1.5 min-w-[290px]">
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          <span className="text-slate-800 dark:text-slate-200 font-medium">
+                            {u.email}
+                          </span>
+                          {mailHref && (
+                            <a
+                              href={mailHref}
+                              aria-label={`Email ${u.fullName}`}
+                              title={`Send Email to ${u.email}`}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#3977ff]/12 text-[#2563eb] dark:text-[#60a5fa] hover:bg-[#3977ff]/20 font-medium text-[10px] shrink-0"
+                            >
+                              <Mail className="w-3 h-3" />
+                              <span>Mail</span>
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void copyContactValue(u.email, 'Email')}
+                            aria-label={`Copy email for ${u.fullName}`}
+                            title="Copy Email"
+                            className="inline-flex items-center justify-center p-1 rounded border border-slate-200 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] text-slate-500 shrink-0"
+                          >
+                            <Copy className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          {u.mobileNumber && telHref ? (
+                            <>
+                              <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                                {u.mobileNumber}
+                              </span>
+                              <a
+                                href={telHref}
+                                aria-label={`Call ${u.fullName}`}
+                                title={`Call ${u.mobileNumber}`}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 font-medium text-[10px] shrink-0"
+                              >
+                                <Phone className="w-3 h-3" />
+                                <span>Call</span>
+                              </a>
+                              {waHref && (
+                                <a
+                                  href={waHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  aria-label={`WhatsApp ${u.fullName}`}
+                                  title={`WhatsApp ${u.mobileNumber}`}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 font-medium text-[10px] shrink-0"
+                                >
+                                  <MessageCircle className="w-3 h-3" />
+                                  <span>WhatsApp</span>
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void copyContactValue(u.mobileNumber, 'Phone number')}
+                                aria-label={`Copy phone for ${u.fullName}`}
+                                title="Copy Phone Number"
+                                className="inline-flex items-center justify-center p-1 rounded border border-slate-200 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] text-slate-500 shrink-0"
+                              >
+                                <Copy className="w-3 h-3" />
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[11px] font-mono text-slate-400">
+                              No phone saved
+                            </span>
+                          )}
+                        </div>
                       </td>
-                      <td className="py-3 pr-3 text-[11px] text-slate-500 font-mono">
+                      <td className="py-3 pr-3 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                          <Calendar className="w-3 h-3 text-slate-400" />
+                          <span>{formatSignupDate(u.createdAt)}</span>
+                        </span>
+                      </td>
+                      <td className="py-3 pr-3 text-[11px] text-slate-500 font-mono whitespace-nowrap">
                         {u.linksCount ?? 0} links · {u.filesCount ?? 0} files · {u.withdrawalsCount ?? 0} wd
                       </td>
-                      <td className="py-3 pr-3">
+                      <td className="py-3 pr-3 whitespace-nowrap">
                         <span
                           className={`inline-flex px-2 py-0.5 rounded text-[11px] font-semibold capitalize ${
                             u.status === 'active'
@@ -317,15 +438,15 @@ export function AdminUsersWalletsSection({
                           {u.status}
                         </span>
                       </td>
-                      <td className="py-3 pr-3 text-right font-mono font-semibold">
+                      <td className="py-3 pr-3 text-right font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
                         {formatINR(u.wallet?.availableBalancePaise ?? 0)}
                       </td>
-                      <td className="py-3 text-right">
-                        <div className="inline-flex flex-wrap justify-end gap-1.5">
+                      <td className="py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
                           <button
                             type="button"
                             onClick={() => void openInspect(u.id)}
-                            className="px-2.5 py-1 rounded border border-slate-300 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] inline-flex items-center gap-1"
+                            className="px-2 py-1 rounded border border-slate-300 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] inline-flex items-center gap-1 text-[11px]"
                           >
                             <Eye className="w-3 h-3" /> Details
                           </button>
@@ -340,7 +461,7 @@ export function AdminUsersWalletsSection({
                                   availableBalancePaise: u.wallet?.availableBalancePaise ?? 0,
                                 })
                               }
-                              className="px-2.5 py-1 rounded bg-[#3977ff]/10 text-[#3977ff] font-semibold inline-flex items-center gap-1"
+                              className="px-2 py-1 rounded bg-[#3977ff]/10 text-[#3977ff] font-semibold inline-flex items-center gap-1 text-[11px]"
                             >
                               <Wallet className="w-3 h-3" /> Wallet
                             </button>
@@ -350,7 +471,7 @@ export function AdminUsersWalletsSection({
                               type="button"
                               disabled={busyId === u.id}
                               onClick={() => void updateUserStatus(u, 'active')}
-                              className="px-2.5 py-1 rounded bg-[#16A36A] text-white font-semibold inline-flex items-center gap-1"
+                              className="px-2 py-1 rounded bg-[#16A36A] text-white font-semibold inline-flex items-center gap-1 text-[11px]"
                             >
                               <UserCheck className="w-3 h-3" /> Activate
                             </button>
@@ -360,7 +481,7 @@ export function AdminUsersWalletsSection({
                               type="button"
                               disabled={busyId === u.id}
                               onClick={() => void updateUserStatus(u, 'suspended')}
-                              className="px-2.5 py-1 rounded bg-[#E7A23B]/15 text-[#E7A23B] font-semibold inline-flex items-center gap-1"
+                              className="px-2 py-1 rounded bg-[#E7A23B]/15 text-[#E7A23B] font-semibold inline-flex items-center gap-1 text-[11px]"
                             >
                               <ShieldAlert className="w-3 h-3" /> Suspend
                             </button>
@@ -370,7 +491,7 @@ export function AdminUsersWalletsSection({
                               type="button"
                               disabled={busyId === u.id}
                               onClick={() => void updateUserStatus(u, 'blocked')}
-                              className="px-2.5 py-1 rounded bg-[#E05252]/15 text-[#E05252] font-semibold inline-flex items-center gap-1"
+                              className="px-2 py-1 rounded bg-[#E05252]/15 text-[#E05252] font-semibold inline-flex items-center gap-1 text-[11px]"
                             >
                               <Ban className="w-3 h-3" /> Block
                             </button>
@@ -378,7 +499,8 @@ export function AdminUsersWalletsSection({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -494,9 +616,76 @@ export function AdminUsersWalletsSection({
                   {inspectLoading ? 'Loading User Account...' : inspectData?.user.fullName}
                 </h3>
                 {inspectData && (
-                  <p className="text-slate-500 font-mono">
-                    @{inspectData.user.username} · {inspectData.user.email} · {inspectData.user.mobileNumber}
-                  </p>
+                  <div className="space-y-1.5 mt-1">
+                    <p className="text-slate-500 font-mono">
+                      @{inspectData.user.username} · {inspectData.user.email} ·{' '}
+                      {inspectData.user.mobileNumber || 'No phone saved'} · Signed up{' '}
+                      {formatSignupDate(inspectData.user.createdAt)}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {buildMailtoHref(
+                        inspectData.user.email,
+                        `LinkEarn Support — ${inspectData.user.fullName}`
+                      ) && (
+                        <a
+                          href={buildMailtoHref(
+                            inspectData.user.email,
+                            `LinkEarn Support — ${inspectData.user.fullName}`
+                          )}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#3977ff]/12 text-[#2563eb] dark:text-[#60a5fa] font-semibold hover:bg-[#3977ff]/20"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          <span>Email User</span>
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void copyContactValue(inspectData.user.email, 'Email')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] font-medium"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Copy Email</span>
+                      </button>
+                      {buildTelHref(inspectData.user.mobileNumber) && (
+                        <a
+                          href={buildTelHref(inspectData.user.mobileNumber)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold hover:bg-sky-500/20"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>Call ({inspectData.user.mobileNumber})</span>
+                        </a>
+                      )}
+                      {buildWhatsAppHref(
+                        inspectData.user.mobileNumber,
+                        `Hello ${inspectData.user.fullName}, contacting you from LinkEarn Support.`
+                      ) && (
+                        <a
+                          href={buildWhatsAppHref(
+                            inspectData.user.mobileNumber,
+                            `Hello ${inspectData.user.fullName}, contacting you from LinkEarn Support.`
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold hover:bg-emerald-500/25"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>WhatsApp</span>
+                        </a>
+                      )}
+                      {inspectData.user.mobileNumber && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyContactValue(inspectData.user.mobileNumber, 'Phone number')
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] font-medium"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>Copy Phone</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
               <button

@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveVaultDir } from './storagePaths.ts';
 
 let cachedKeyDir = '';
 let cachedMasterKey: Buffer | null = null;
 
-function resolveMasterKey(vaultDir = path.resolve(process.cwd(), '.linkearn-vault')): Buffer {
+function resolveMasterKey(vaultDir = resolveVaultDir()): Buffer {
   const envMaster = process.env.ENCRYPTION_MASTER_KEY?.trim();
   if (envMaster && envMaster.length >= 16) {
     return crypto.createHash('sha256').update(envMaster, 'utf8').digest();

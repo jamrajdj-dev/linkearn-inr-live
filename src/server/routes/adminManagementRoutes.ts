@@ -3,6 +3,7 @@ import type { AuthRequest, RouteDeps } from './routeContext.ts';
 import type { SupportTicketSummary } from '../../types/linkearn.ts';
 import { testAndOptionallySendEmail } from '../emailAdapters.ts';
 import { validateDestinationUrl } from '../../lib/core/urlValidator.ts';
+import { resolveUploadsDir } from '../storagePaths.ts';
 
 export function registerAdminManagementRoutes(app: express.Express, deps: RouteDeps): void {
   const { vault, requireAdminAccess, requirePermission, getActorIdentity } = deps;
@@ -742,6 +743,59 @@ export function registerAdminManagementRoutes(app: express.Express, deps: RouteD
         return;
       }
       res.json({ ok: true, ad: result.ad });
+    }
+  );
+
+  app.post(
+    '/api/admin/redirect/ads/:adId/reorder',
+    requireAdminAccess,
+    requirePermission('redirect:write'),
+    (req: AuthRequest, res) => {
+      const actor = getActorIdentity(req);
+      const adId = String(req.params.adId || '').trim();
+      const direction = req.body?.direction === 'up' ? 'up' : req.body?.direction === 'down' ? 'down' : null;
+      if (!direction) {
+        res.status(400).json({ error: 'Direction must be "up" or "down".' });
+        return;
+      }
+      const result = vault.reorderRedirectAd(adId, direction, actor.uid, actor.email);
+      if (!result.ok) {
+        res.status(404).json({ error: result.error || 'Advertisement not found.' });
+        return;
+      }
+      res.json({ ok: true, ads: result.ads });
+    }
+  );
+
+  app.get(
+    '/api/admin/vault/export',
+    requireAdminAccess,
+    requirePermission('overview:read'),
+    (_req, res) => {
+      const snapshot = vault.exportSafeStateBackup();
+      const filename = `linkearn-vault-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(JSON.stringify(snapshot, null, 2));
+    }
+  );
+
+  app.get(
+    '/api/admin/storage/info',
+    requireAdminAccess,
+    requirePermission('overview:read'),
+    (_req, res) => {
+      res.json({
+        ok: true,
+        vaultDir: vault.vaultDir,
+        uploadsDir: resolveUploadsDir(),
+        isCustomDataDir: Boolean(
+          process.env.LINKEARN_DATA_DIR ||
+            process.env.LINKEARN_VAULT_DIR ||
+            process.env.RENDER_DISK_PATH ||
+            vault.vaultDir.startsWith('/var/data')
+        ),
+      });
     }
   );
 

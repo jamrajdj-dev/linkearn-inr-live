@@ -666,7 +666,7 @@ export function AdminPanel({
     badge?: number;
   }> = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'users', label: 'Users', icon: Users },
+    { id: 'users', label: 'Users / Subscribers', icon: Users },
     { id: 'wallets', label: 'User Wallets', icon: Wallet },
     { id: 'withdrawals', label: 'Withdrawals', icon: IndianRupee, badge: pendingWdBadge },
     { id: 'upi_accounts', label: 'UPI Accounts', icon: QrCode },
@@ -1489,9 +1489,34 @@ export function AdminPanel({
                     />
                   </div>
                 </div>
-                <button type="submit" className="le-btn-shine px-5 py-2 rounded-lg bg-[#3977FF] text-white text-xs font-semibold">
-                  Save Storage Configuration
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button type="submit" className="le-btn-shine px-5 py-2 rounded-lg bg-[#3977FF] text-white text-xs font-semibold">
+                    Save Storage Configuration
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await apiFetch('/api/admin/vault/export', { credentials: 'include' });
+                      if (!res.ok) {
+                        pushToast('Failed to export backup.', 'error');
+                        return;
+                      }
+                      const text = await res.text();
+                      const blob = new Blob([text], { type: 'application/json' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `linkearn-vault-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      pushToast('Vault backup downloaded.', 'success');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 dark:border-[#2a2342] text-xs font-semibold hover:bg-slate-50 dark:hover:bg-[#120e1f]"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export Vault Backup (JSON)</span>
+                  </button>
+                </div>
               </form>
             )}
 
@@ -2503,13 +2528,14 @@ export function AdminPanel({
                     type="button"
                     onClick={() => {
                       const csv = buildCsv(
-                        ['UserId', 'Username', 'FullName', 'Email', 'Mobile', 'Status', 'AvailableINR'],
+                        ['UserId', 'Username', 'FullName', 'Email', 'Mobile', 'SignedUpAt', 'Status', 'AvailableINR'],
                         users.map((u) => [
                           u.id,
                           u.username,
                           u.fullName,
                           u.email,
-                          u.mobileNumber,
+                          u.mobileNumber || '',
+                          u.createdAt,
                           u.status,
                           ((u.wallet?.availableBalancePaise ?? 0) / 100).toFixed(2),
                         ])

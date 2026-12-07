@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: linkearn
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    disk:
+      name: linkearn-data
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LINKEARN_DATA_DIR
+        value: /var/data
+      - key: LINKEARN_VAULT_DIR
+        value: /var/data/vault
+      - key: LINKEARN_UPLOADS_DIR
+        value: /var/data/uploads
+      - key: LINKEARN_SESSION_SECRET
+        generateValue: true
+      - key: ENCRYPTION_MASTER_KEY
+        generateValue: true

@@ -56,9 +56,11 @@ export function validateMobileNumber(raw: string): ValidationOutcome {
   const stripped = String(raw || '')
     .trim()
     .replace(/[\s()-]/g, '');
-  // Supports Indian 10-digit numbers (with or without +91 / 91) or E.164 international mobile numbers
+  // Supports Indian 10-digit numbers (with or without 0 / +91 / 91) or E.164 international mobile numbers
   let normalized = stripped;
-  if (/^[6-9]\d{9}$/.test(stripped)) {
+  if (/^0[6-9]\d{9}$/.test(stripped)) {
+    normalized = `+91${stripped.slice(1)}`;
+  } else if (/^[6-9]\d{9}$/.test(stripped)) {
     normalized = `+91${stripped}`;
   } else if (/^91[6-9]\d{9}$/.test(stripped)) {
     normalized = `+${stripped}`;

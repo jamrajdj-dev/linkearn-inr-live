@@ -325,7 +325,7 @@ export function registerUserAuthRoutes(app: express.Express, deps: RouteDeps): v
         return;
       }
 
-      const { referralCode, fullName } = req.body || {};
+      const { referralCode, fullName, mobileNumber } = req.body || {};
       const synced = vault.syncFirebaseUser({
         firebaseUid: decoded.uid,
         email: decoded.email || '',
@@ -334,6 +334,10 @@ export function registerUserAuthRoutes(app: express.Express, deps: RouteDeps): v
           decoded.name ||
           decoded.email?.split('@')[0] ||
           'Publisher',
+        mobileNumber:
+          (typeof mobileNumber === 'string' && mobileNumber.trim()) ||
+          decoded.phone_number ||
+          undefined,
         avatarUrl: decoded.picture,
         emailVerified: Boolean(decoded.email_verified),
         referralCode: typeof referralCode === 'string' ? referralCode : undefined,

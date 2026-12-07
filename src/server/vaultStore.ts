@@ -81,6 +81,7 @@ import {
   runVaultMigrations,
   type VaultMigrationRecord,
 } from './migrations.ts';
+import { resolveVaultDir } from './storagePaths.ts';
 import {
   decryptSecret,
   encryptSecret,
@@ -96,6 +97,18 @@ export const DEFAULT_BRAND_LOGO_URL = '/assets/linkearn-logo.png';
 export const DEFAULT_BRAND_ICON_URL = '/assets/linkearn-icon.png';
 
 export const DEFAULT_AUTHORIZED_GOOGLE_ADMIN_EMAIL = 'avijit86259779@gmail.com';
+
+export function normalizeAccountEmail(email: string): string {
+  const clean = String(email || '').trim().toLowerCase();
+  const atIdx = clean.lastIndexOf('@');
+  if (atIdx <= 0) return clean;
+  const local = clean.slice(0, atIdx);
+  const domain = clean.slice(atIdx + 1);
+  if (domain === 'googlemail.com') {
+    return `${local}@gmail.com`;
+  }
+  return clean;
+}
 
 export { isValidBrandLogoUrl };
 
@@ -249,6 +262,7 @@ export interface StoredUserApiKey {
 export interface StoredApiShortLink {
   shortCode: string;
   ownerId: string;
+  ownerEmail?: string;
   destinationUrl: string;
   title: string;
   targetType?: 'url' | 'file';
@@ -303,6 +317,7 @@ export interface StoredRegisteredUser {
   referralCode: string;
   referredByUid?: string;
   firebaseUid?: string;
+  historicalIds?: string[];
   status: 'active' | 'suspended' | 'blocked' | 'deleted';
   emailVerified: boolean;
   twoFactorEnabled: boolean;
@@ -335,6 +350,7 @@ export interface StoredPasswordReset {
 export interface StoredUserWallet {
   walletId: string;
   userId: string;
+  userEmail?: string;
   currency: SiteCurrency;
   availableBalancePaise: number;
   pendingBalancePaise: number;
@@ -709,26 +725,25 @@ function createInitialState(): VaultDatabaseState {
 export class VaultStore {
   readonly vaultDir: string;
   private readonly statePath: string;
+  private readonly backupStatePath: string;
   private state: VaultDatabaseState;
 
-  constructor(vaultDir = path.resolve(process.cwd(), '.linkearn-vault')) {
+  constructor(vaultDir = resolveVaultDir()) {
     this.vaultDir = vaultDir;
     this.statePath = path.join(this.vaultDir, 'state.json');
+    this.backupStatePath = path.join(this.vaultDir, 'state.backup.json');
     fs.mkdirSync(this.vaultDir, { recursive: true, mode: 0o700 });
     this.state = this.loadState();
   }
 
-  private loadState(): VaultDatabaseState {
-    if (!fs.existsSync(this.statePath)) {
-      const initial = createInitialState();
-      this.persist(initial);
-      return initial;
-    }
+  private parseStateFile(filePath: string): VaultDatabaseState | null {
+    if (!fs.existsSync(filePath)) return null;
     try {
-      const raw = fs.readFileSync(this.statePath, 'utf8');
+      const raw = fs.readFileSync(filePath, 'utf8');
+      if (!raw.trim()) return null;
       const parsed = JSON.parse(raw) as Partial<VaultDatabaseState>;
       const base = createInitialState();
-      const merged: VaultDatabaseState = {
+      return {
         ...base,
         ...parsed,
         storageSettings: { ...base.storageSettings, ...(parsed.storageSettings || {}) },
@@ -792,22 +807,321 @@ export class VaultStore {
             ? parsed.brandAssets
             : {},
       };
-      const migResult = runVaultMigrations(merged);
-      if (migResult.changed) {
-        this.persist(merged);
-      }
-      return merged;
     } catch {
+      return null;
+    }
+  }
+
+  private loadState(): VaultDatabaseState {
+    const primary = this.parseStateFile(this.statePath);
+    const loaded = primary || this.parseStateFile(this.backupStatePath);
+    if (!loaded) {
       const initial = createInitialState();
       this.persist(initial);
       return initial;
     }
+    const migResult = runVaultMigrations(loaded);
+    const consolidated = this.consolidateUsersByNormalizedEmail(loaded);
+    if (!primary || migResult.changed || consolidated) {
+      this.persist(loaded);
+    }
+    return loaded;
   }
 
   private persist(nextState = this.state): void {
+    const serialized = JSON.stringify(nextState, null, 2);
     const tmpPath = `${this.statePath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(nextState, null, 2), { mode: 0o600 });
+    fs.writeFileSync(tmpPath, serialized, { mode: 0o600 });
     fs.renameSync(tmpPath, this.statePath);
+
+    try {
+      const backupTmp = `${this.backupStatePath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(backupTmp, serialized, { mode: 0o600 });
+      fs.renameSync(backupTmp, this.backupStatePath);
+    } catch {
+      // Primary state.json succeeded; ignore transient backup copy error
+    }
+  }
+
+  private findUserByAnyId(rawId: string, stateRef = this.state): StoredRegisteredUser | undefined {
+    const cleanId = String(rawId || '').trim();
+    if (!cleanId) return undefined;
+    return stateRef.users.find(
+      (u) =>
+        u.status !== 'deleted' &&
+        (u.id === cleanId ||
+          u.firebaseUid === cleanId ||
+          (Array.isArray(u.historicalIds) && u.historicalIds.includes(cleanId)))
+    );
+  }
+
+  private getUserKnownIds(user: StoredRegisteredUser): Set<string> {
+    const ids = new Set<string>([user.id]);
+    if (user.firebaseUid) ids.add(user.firebaseUid);
+    if (Array.isArray(user.historicalIds)) {
+      for (const hid of user.historicalIds) {
+        if (hid) ids.add(hid);
+      }
+    }
+    return ids;
+  }
+
+  consolidateUsersByNormalizedEmail(stateRef = this.state): boolean {
+    let changed = false;
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const groups = new Map<string, StoredRegisteredUser[]>();
+
+    for (const user of stateRef.users) {
+      if (user.status === 'deleted') continue;
+      const normEmail = normalizeAccountEmail(user.email);
+      if (!normEmail || !normEmail.includes('@')) continue;
+      if (user.email !== normEmail) {
+        user.email = normEmail;
+        changed = true;
+      }
+      const list = groups.get(normEmail) || [];
+      list.push(user);
+      groups.set(normEmail, list);
+    }
+
+    const removedDuplicateUserIds = new Set<string>();
+    const idRemap = new Map<string, string>();
+    const emailToCanonical = new Map<string, StoredRegisteredUser>();
+
+    for (const [normEmail, group] of groups.entries()) {
+      const sorted = [...group].sort((a, b) => {
+        const aTime = Date.parse(a.createdAt || '') || Number.MAX_SAFE_INTEGER;
+        const bTime = Date.parse(b.createdAt || '') || Number.MAX_SAFE_INTEGER;
+        if (aTime !== bTime) return aTime - bTime;
+        return a.id.localeCompare(b.id);
+      });
+      const canonical = sorted[0];
+      emailToCanonical.set(normEmail, canonical);
+
+      const historySet = new Set<string>(
+        Array.isArray(canonical.historicalIds) ? canonical.historicalIds : []
+      );
+      if (canonical.firebaseUid && canonical.firebaseUid !== canonical.id) {
+        historySet.add(canonical.firebaseUid);
+      }
+
+      if (sorted.length > 1) {
+        for (let i = 1; i < sorted.length; i += 1) {
+          const dup = sorted[i];
+          removedDuplicateUserIds.add(dup.id);
+          idRemap.set(dup.id, canonical.id);
+          historySet.add(dup.id);
+          if (dup.firebaseUid) {
+            idRemap.set(dup.firebaseUid, canonical.id);
+            historySet.add(dup.firebaseUid);
+          }
+          if (Array.isArray(dup.historicalIds)) {
+            for (const hid of dup.historicalIds) {
+              if (hid) {
+                idRemap.set(hid, canonical.id);
+                historySet.add(hid);
+              }
+            }
+          }
+          if (dup.emailVerified && !canonical.emailVerified) {
+            canonical.emailVerified = true;
+          }
+          if (!canonical.avatarUrl && dup.avatarUrl) {
+            canonical.avatarUrl = dup.avatarUrl;
+          }
+          if (!canonical.passwordHash && dup.passwordHash) {
+            canonical.passwordHash = dup.passwordHash;
+          }
+          if (!canonical.mobileNumber && dup.mobileNumber) {
+            canonical.mobileNumber = dup.mobileNumber;
+          }
+          if (!canonical.firebaseUid && dup.firebaseUid) {
+            canonical.firebaseUid = dup.firebaseUid;
+          }
+          if (dup.lastLoginAt && (!canonical.lastLoginAt || dup.lastLoginAt > canonical.lastLoginAt)) {
+            canonical.lastLoginAt = dup.lastLoginAt;
+          }
+        }
+        changed = true;
+      }
+
+      for (const hid of historySet) {
+        if (hid && hid !== canonical.id) {
+          idRemap.set(hid, canonical.id);
+        }
+      }
+      const nextHistory = Array.from(historySet).filter((hid) => hid && hid !== canonical.id);
+      if (
+        nextHistory.length !== (canonical.historicalIds?.length || 0) ||
+        nextHistory.some((v, idx) => canonical.historicalIds?.[idx] !== v)
+      ) {
+        canonical.historicalIds = nextHistory;
+        changed = true;
+      }
+    }
+
+    if (removedDuplicateUserIds.size > 0) {
+      stateRef.users = stateRef.users.filter((u) => !removedDuplicateUserIds.has(u.id));
+    }
+
+    const resolveTargetUid = (rawId: string | undefined, emailHint?: string): string | undefined => {
+      if (rawId && idRemap.has(rawId)) return idRemap.get(rawId);
+      if (emailHint) {
+        const match = emailToCanonical.get(normalizeAccountEmail(emailHint));
+        if (match) return match.id;
+      }
+      if (rawId) {
+        const user = this.findUserByAnyId(rawId, stateRef);
+        if (user) return user.id;
+      }
+      return undefined;
+    };
+
+    const userEmailMap = new Map<string, string>();
+    for (const u of stateRef.users) {
+      if (u.status !== 'deleted') {
+        userEmailMap.set(u.id, normalizeAccountEmail(u.email));
+      }
+    }
+
+    // Re-attach & merge wallets cleanly by canonical userId / normalized Gmail
+    const canonicalWallets = new Map<string, StoredUserWallet>();
+    const keptWallets: StoredUserWallet[] = [];
+
+    for (const wallet of stateRef.userWallets) {
+      const targetUid = resolveTargetUid(wallet.userId, wallet.userEmail) || wallet.userId;
+      const targetEmail = userEmailMap.get(targetUid) || normalizeAccountEmail(wallet.userEmail || '');
+      if (wallet.userId !== targetUid) {
+        wallet.userId = targetUid;
+        changed = true;
+      }
+      if (targetEmail && wallet.userEmail !== targetEmail) {
+        wallet.userEmail = targetEmail;
+        changed = true;
+      }
+
+      const existing = canonicalWallets.get(targetUid);
+      if (!existing) {
+        canonicalWallets.set(targetUid, wallet);
+        keptWallets.push(wallet);
+      } else {
+        existing.availableBalancePaise += Number(wallet.availableBalancePaise || 0);
+        existing.pendingBalancePaise += Number(wallet.pendingBalancePaise || 0);
+        existing.totalEarningsPaise += Number(wallet.totalEarningsPaise || 0);
+        existing.totalWithdrawalsPaise += Number(wallet.totalWithdrawalsPaise || 0);
+        existing.referralEarningsPaise += Number(wallet.referralEarningsPaise || 0);
+        if (wallet.todayDate === todayKey) {
+          existing.todayEarningsPaise =
+            (existing.todayDate === todayKey ? existing.todayEarningsPaise : 0) +
+            Number(wallet.todayEarningsPaise || 0);
+          existing.todayDate = todayKey;
+        }
+        if (wallet.updatedAt > existing.updatedAt) {
+          existing.updatedAt = wallet.updatedAt;
+        }
+        changed = true;
+      }
+    }
+    if (keptWallets.length !== stateRef.userWallets.length) {
+      stateRef.userWallets = keptWallets;
+      changed = true;
+    }
+
+    // Re-attach ownerId + backfill ownerEmail on short links
+    for (const link of stateRef.apiShortLinks) {
+      const targetUid = resolveTargetUid(link.ownerId, link.ownerEmail);
+      if (targetUid && link.ownerId !== targetUid) {
+        link.ownerId = targetUid;
+        changed = true;
+      }
+      const resolvedEmail = userEmailMap.get(link.ownerId);
+      if (resolvedEmail && link.ownerEmail !== resolvedEmail) {
+        link.ownerEmail = resolvedEmail;
+        changed = true;
+      }
+    }
+
+    // Re-attach ownerId + backfill ownerEmail on uploaded files
+    for (const file of stateRef.uploadedFiles) {
+      const targetUid = resolveTargetUid(file.ownerId, file.ownerEmail);
+      if (targetUid && file.ownerId !== targetUid) {
+        file.ownerId = targetUid;
+        changed = true;
+      }
+      const resolvedEmail = userEmailMap.get(file.ownerId);
+      if (resolvedEmail && file.ownerEmail !== resolvedEmail) {
+        file.ownerEmail = resolvedEmail;
+        changed = true;
+      }
+    }
+
+    // Re-attach userId + backfill userEmail on wallet transactions & withdrawals
+    for (const tx of stateRef.walletTransactions) {
+      const targetUid = resolveTargetUid(tx.userId, tx.userEmail);
+      if (targetUid && tx.userId !== targetUid) {
+        tx.userId = targetUid;
+        changed = true;
+      }
+      const resolvedEmail = userEmailMap.get(tx.userId);
+      if (resolvedEmail && tx.userEmail !== resolvedEmail) {
+        tx.userEmail = resolvedEmail;
+        changed = true;
+      }
+    }
+
+    for (const wd of stateRef.withdrawals) {
+      const targetUid = resolveTargetUid(wd.userId, wd.userEmail);
+      if (targetUid && wd.userId !== targetUid) {
+        wd.userId = targetUid;
+        changed = true;
+      }
+      const resolvedEmail = userEmailMap.get(wd.userId);
+      if (resolvedEmail && wd.userEmail !== resolvedEmail) {
+        wd.userEmail = resolvedEmail;
+        changed = true;
+      }
+    }
+
+    const remapOwnerField = (items: Array<{ ownerId: string }>) => {
+      for (const item of items) {
+        const targetUid = resolveTargetUid(item.ownerId);
+        if (targetUid && item.ownerId !== targetUid) {
+          item.ownerId = targetUid;
+          changed = true;
+        }
+      }
+    };
+    const remapUserField = (items: Array<{ userId: string }>) => {
+      for (const item of items) {
+        const targetUid = resolveTargetUid(item.userId);
+        if (targetUid && item.userId !== targetUid) {
+          item.userId = targetUid;
+          changed = true;
+        }
+      }
+    };
+
+    remapUserField(stateRef.upiAccounts);
+    remapUserField(stateRef.bankAccounts);
+    remapUserField(stateRef.payoutTransactions);
+    remapUserField(stateRef.supportTickets);
+    remapUserField(stateRef.userNotifications);
+    remapUserField(stateRef.userSessions);
+    remapUserField(stateRef.passwordResets);
+    remapOwnerField(stateRef.linkClicks);
+    remapOwnerField(stateRef.downloadEvents);
+    remapOwnerField(stateRef.userApiKeys);
+    remapOwnerField(stateRef.redirectVisitLogs);
+    remapOwnerField(stateRef.redirectFlowSessions);
+
+    for (const u of stateRef.users) {
+      if (u.referredByUid && idRemap.has(u.referredByUid)) {
+        u.referredByUid = idRemap.get(u.referredByUid);
+        changed = true;
+      }
+    }
+
+    return changed;
   }
 
   private hashToken(rawToken: string): string {
@@ -2014,7 +2328,14 @@ export class VaultStore {
   // Uploaded Files & Short Download Links
   listUploadedFiles(ownerId?: string): UploadedFileRecord[] {
     if (!ownerId) return [...this.state.uploadedFiles];
-    return this.state.uploadedFiles.filter((f) => f.ownerId === ownerId);
+    const owner = this.findUserByAnyId(ownerId);
+    const validIds = owner ? this.getUserKnownIds(owner) : new Set([ownerId]);
+    const ownerEmail = owner ? normalizeAccountEmail(owner.email) : '';
+    return this.state.uploadedFiles.filter(
+      (f) =>
+        validIds.has(f.ownerId) ||
+        (ownerEmail && f.ownerEmail && normalizeAccountEmail(f.ownerEmail) === ownerEmail)
+    );
   }
 
   getUploadedFileByCode(shortCode: string): UploadedFileRecord | undefined {
@@ -2022,12 +2343,19 @@ export class VaultStore {
   }
 
   getUsedBytesForOwner(ownerId: string): number {
-    return this.state.uploadedFiles
-      .filter((f) => f.ownerId === ownerId && f.status !== 'disabled')
+    return this.listUploadedFiles(ownerId)
+      .filter((f) => f.status !== 'disabled')
       .reduce((sum, f) => sum + f.sizeBytes, 0);
   }
 
   saveUploadedFileRecord(record: UploadedFileRecord): void {
+    const owner = this.findUserByAnyId(record.ownerId);
+    if (owner) {
+      record.ownerId = owner.id;
+      record.ownerEmail = normalizeAccountEmail(owner.email);
+    } else if (record.ownerEmail) {
+      record.ownerEmail = normalizeAccountEmail(record.ownerEmail);
+    }
     const idx = this.state.uploadedFiles.findIndex((f) => f.shortCode === record.shortCode);
     if (idx >= 0) {
       this.state.uploadedFiles[idx] = record;
@@ -3075,6 +3403,13 @@ export class VaultStore {
   }
 
   saveApiShortLink(record: StoredApiShortLink): void {
+    const owner = this.findUserByAnyId(record.ownerId);
+    if (owner) {
+      record.ownerId = owner.id;
+      record.ownerEmail = normalizeAccountEmail(owner.email);
+    } else if (record.ownerEmail) {
+      record.ownerEmail = normalizeAccountEmail(record.ownerEmail);
+    }
     const idx = this.state.apiShortLinks.findIndex((l) => l.shortCode === record.shortCode);
     if (idx >= 0) {
       this.state.apiShortLinks[idx] = record;
@@ -3090,7 +3425,14 @@ export class VaultStore {
 
   listApiShortLinks(ownerId?: string): StoredApiShortLink[] {
     if (!ownerId) return [...this.state.apiShortLinks];
-    return this.state.apiShortLinks.filter((l) => l.ownerId === ownerId);
+    const owner = this.findUserByAnyId(ownerId);
+    const validIds = owner ? this.getUserKnownIds(owner) : new Set([ownerId]);
+    const ownerEmail = owner ? normalizeAccountEmail(owner.email) : '';
+    return this.state.apiShortLinks.filter(
+      (l) =>
+        validIds.has(l.ownerId) ||
+        (ownerEmail && l.ownerEmail && normalizeAccountEmail(l.ownerEmail) === ownerEmail)
+    );
   }
 
   updateApiShortLink(
@@ -3329,7 +3671,12 @@ export class VaultStore {
       return { ok: false, statusCode: 400, error: pwCheck.reason };
     }
 
-    if (this.state.users.some((u) => u.email === emailCheck.normalized && u.status !== 'deleted')) {
+    const canonicalEmail = normalizeAccountEmail(emailCheck.normalized);
+    if (
+      this.state.users.some(
+        (u) => normalizeAccountEmail(u.email) === canonicalEmail && u.status !== 'deleted'
+      )
+    ) {
       return { ok: false, statusCode: 409, error: 'An account with this email address already exists.' };
     }
     if (this.state.users.some((u) => u.username === usernameCheck.normalized && u.status !== 'deleted')) {
@@ -3362,7 +3709,7 @@ export class VaultStore {
       id: userId,
       fullName: nameCheck.normalized,
       username: usernameCheck.normalized,
-      email: emailCheck.normalized,
+      email: canonicalEmail,
       mobileNumber: mobileCheck.normalized,
       passwordHash: hashAdminPassword(params.password),
       referralCode: this.generateReferralCodeForUser(usernameCheck.normalized),
@@ -3408,12 +3755,15 @@ export class VaultStore {
     sessionToken?: string;
   } {
     const cleanId = String(params.identifier || '').trim().toLowerCase();
+    const normEmail = normalizeAccountEmail(cleanId);
     if (!cleanId || !params.password) {
       return { ok: false, statusCode: 400, error: 'Email/Username and Password are required.' };
     }
 
     const user = this.state.users.find(
-      (u) => (u.email === cleanId || u.username === cleanId) && u.status !== 'deleted'
+      (u) =>
+        (normalizeAccountEmail(u.email) === normEmail || u.username === cleanId) &&
+        u.status !== 'deleted'
     );
     if (!user || !verifyAdminPassword(params.password, user.passwordHash)) {
       return { ok: false, statusCode: 401, error: 'Invalid email/username or password.' };
@@ -3436,6 +3786,7 @@ export class VaultStore {
     const now = new Date().toISOString();
     user.lastLoginAt = now;
     user.updatedAt = now;
+    this.consolidateUsersByNormalizedEmail();
 
     const session = this.createUserSessionRecord({
       userId: user.id,
@@ -3457,6 +3808,7 @@ export class VaultStore {
     firebaseUid: string;
     email: string;
     fullName: string;
+    mobileNumber?: string;
     avatarUrl?: string;
     emailVerified: boolean;
     referralCode?: string;
@@ -3469,11 +3821,16 @@ export class VaultStore {
     user?: RegisteredUserView;
     sessionToken?: string;
   } {
-    const cleanEmail = String(params.email || '').trim().toLowerCase();
+    const cleanEmail = normalizeAccountEmail(params.email);
+    const mobileCheck = params.mobileNumber ? validateMobileNumber(params.mobileNumber) : null;
+    const cleanMobile = mobileCheck?.valid && mobileCheck.normalized ? mobileCheck.normalized : '';
     let user = this.state.users.find(
       (u) =>
-        (u.firebaseUid === params.firebaseUid || (cleanEmail && u.email === cleanEmail)) &&
-        u.status !== 'deleted'
+        u.status !== 'deleted' &&
+        (u.firebaseUid === params.firebaseUid ||
+          u.id === params.firebaseUid ||
+          (Array.isArray(u.historicalIds) && u.historicalIds.includes(params.firebaseUid)) ||
+          (cleanEmail && normalizeAccountEmail(u.email) === cleanEmail))
     );
     const now = new Date().toISOString();
 
@@ -3501,10 +3858,11 @@ export class VaultStore {
       user = {
         id: params.firebaseUid,
         firebaseUid: params.firebaseUid,
+        historicalIds: [],
         fullName: (params.fullName || username).trim().slice(0, 80),
         username,
         email: cleanEmail || `${params.firebaseUid}@users.linkearn.local`,
-        mobileNumber: '',
+        mobileNumber: cleanMobile,
         passwordHash: '',
         avatarUrl: params.avatarUrl,
         referralCode: this.generateReferralCodeForUser(username),
@@ -3526,15 +3884,37 @@ export class VaultStore {
           error: `Account status is ${user.status}. Please contact support.`,
         };
       }
+      const hist = new Set<string>(Array.isArray(user.historicalIds) ? user.historicalIds : []);
+      if (user.firebaseUid && user.firebaseUid !== user.id) {
+        hist.add(user.firebaseUid);
+      }
+      if (params.firebaseUid && params.firebaseUid !== user.id) {
+        hist.add(params.firebaseUid);
+      }
+      user.historicalIds = Array.from(hist);
       user.firebaseUid = params.firebaseUid;
+      if (cleanEmail && (!user.email || user.email.endsWith('@users.linkearn.local'))) {
+        user.email = cleanEmail;
+      }
+      if (cleanMobile && !user.mobileNumber) {
+        user.mobileNumber = cleanMobile;
+      }
       if (params.emailVerified) user.emailVerified = true;
       if (params.avatarUrl && !user.avatarUrl) user.avatarUrl = params.avatarUrl;
       user.lastLoginAt = now;
       user.updatedAt = now;
     }
 
+    this.consolidateUsersByNormalizedEmail();
+    const canonicalUser =
+      (cleanEmail
+        ? this.state.users.find(
+            (u) => u.status !== 'deleted' && normalizeAccountEmail(u.email) === cleanEmail
+          )
+        : undefined) || user;
+
     const session = this.createUserSessionRecord({
-      userId: user.id,
+      userId: canonicalUser.id,
       ip: params.ip,
       userAgent: params.userAgent,
       rememberMe: true,
@@ -3544,7 +3924,7 @@ export class VaultStore {
     return {
       ok: true,
       statusCode: 200,
-      user: this.toRegisteredUserView(user),
+      user: this.toRegisteredUserView(canonicalUser),
       sessionToken: session.rawToken,
     };
   }
@@ -3833,13 +4213,22 @@ export class VaultStore {
   }
 
   private getOrCreateWallet(userId: string): StoredUserWallet {
-    let wallet = this.state.userWallets.find((w) => w.userId === userId);
+    const owner = this.findUserByAnyId(userId);
+    const canonicalUserId = owner?.id || userId;
+    const canonicalEmail = owner ? normalizeAccountEmail(owner.email) : '';
+    let wallet = this.state.userWallets.find(
+      (w) =>
+        w.userId === canonicalUserId ||
+        w.userId === userId ||
+        (canonicalEmail && w.userEmail && normalizeAccountEmail(w.userEmail) === canonicalEmail)
+    );
     const todayKey = new Date().toISOString().slice(0, 10);
     const activeCurrency: SiteCurrency = 'INR';
     if (!wallet) {
       wallet = {
         walletId: `wal_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
-        userId,
+        userId: canonicalUserId,
+        userEmail: canonicalEmail || undefined,
         currency: activeCurrency,
         availableBalancePaise: 0,
         pendingBalancePaise: 0,
@@ -3851,9 +4240,17 @@ export class VaultStore {
         updatedAt: new Date().toISOString(),
       };
       this.state.userWallets.push(wallet);
-    } else if (wallet.todayDate !== todayKey) {
-      wallet.todayDate = todayKey;
-      wallet.todayEarningsPaise = 0;
+    } else {
+      if (wallet.userId !== canonicalUserId) {
+        wallet.userId = canonicalUserId;
+      }
+      if (canonicalEmail && wallet.userEmail !== canonicalEmail) {
+        wallet.userEmail = canonicalEmail;
+      }
+      if (wallet.todayDate !== todayKey) {
+        wallet.todayDate = todayKey;
+        wallet.todayEarningsPaise = 0;
+      }
     }
     return wallet;
   }
@@ -4814,9 +5211,7 @@ export class VaultStore {
     }
 
     if (earnedPaise > 0) {
-      const owner = this.state.users.find(
-        (u) => u.id === link.ownerId || (u.firebaseUid && u.firebaseUid === link.ownerId)
-      );
+      const owner = this.findUserByAnyId(link.ownerId);
       const canCredit = owner
         ? owner.status === 'active'
         : Boolean(link.ownerId && link.ownerId !== 'platform-sample' && link.ownerId !== 'anonymous');
@@ -4974,9 +5369,7 @@ export class VaultStore {
     }
 
     if (earnedPaise > 0) {
-      const owner = this.state.users.find(
-        (u) => u.id === resolvedOwnerId || (u.firebaseUid && u.firebaseUid === resolvedOwnerId)
-      );
+      const owner = this.findUserByAnyId(resolvedOwnerId);
       const canCredit = owner
         ? owner.status === 'active'
         : Boolean(
@@ -5467,11 +5860,36 @@ export class VaultStore {
     return Array.from(set);
   }
 
+  private normalizeRedirectAdSlots(): void {
+    if (!Array.isArray(this.state.redirectAds)) {
+      this.state.redirectAds = [];
+      return;
+    }
+    this.state.redirectAds.sort((a, b) => {
+      const ao = typeof a.slotOrder === 'number' && a.slotOrder > 0 ? a.slotOrder : Number.MAX_SAFE_INTEGER;
+      const bo = typeof b.slotOrder === 'number' && b.slotOrder > 0 ? b.slotOrder : Number.MAX_SAFE_INTEGER;
+      if (ao !== bo) return ao - bo;
+      return Date.parse(a.createdAt || '') - Date.parse(b.createdAt || '');
+    });
+    this.state.redirectAds.forEach((ad, idx) => {
+      ad.slotOrder = idx + 1;
+    });
+  }
+
   listRedirectAds(activeOnly = false): RedirectAdvertisement[] {
-    const list = Array.isArray(this.state.redirectAds) ? this.state.redirectAds : [];
+    const list = Array.isArray(this.state.redirectAds) ? [...this.state.redirectAds] : [];
+    list.sort((a, b) => {
+      const ao = typeof a.slotOrder === 'number' && a.slotOrder > 0 ? a.slotOrder : Number.MAX_SAFE_INTEGER;
+      const bo = typeof b.slotOrder === 'number' && b.slotOrder > 0 ? b.slotOrder : Number.MAX_SAFE_INTEGER;
+      if (ao !== bo) return ao - bo;
+      return Date.parse(a.createdAt || '') - Date.parse(b.createdAt || '');
+    });
     const filtered = activeOnly ? list.filter((a) => a.active) : list;
-    return filtered.map((a) => ({
+    const defaultWebsiteSource = (this.state.websiteSettings.siteDomain || 'linkearn.qd.je').trim();
+    return filtered.map((a, idx) => ({
       ...a,
+      websiteSource: (a.websiteSource || defaultWebsiteSource).trim(),
+      slotOrder: typeof a.slotOrder === 'number' && a.slotOrder > 0 ? a.slotOrder : idx + 1,
       placements: this.normalizeAdPlacements(a),
     }));
   }
@@ -5543,11 +5961,13 @@ export class VaultStore {
     const defaultPlacements: SiteAdPlacement[] = ['redirect_steps', 'final_page'];
     const allSteps = [1, 2, 3, 4, 5, 6, 7, 8];
 
+    const defaultWebsiteSource = (this.state.websiteSettings.siteDomain || 'linkearn.qd.je').trim();
     const seeds: RedirectAdvertisement[] = [
       {
         adId: 'rad_seed_araplhn_direct',
         title: 'Partner Direct Promotion (araplhn.org)',
         adType: 'sponsor_card',
+        websiteSource: defaultWebsiteSource,
         placements: [...defaultPlacements],
         placementLabel: 'Sponsored Partner',
         headline: 'Featured Partner Offer',
@@ -5556,6 +5976,7 @@ export class VaultStore {
         targetUrl: 'https://araplhn.org/4/102930d4d01b94725e9fbc961c00d82e',
         badgeText: 'Sponsored',
         active: true,
+        slotOrder: 1,
         assignedSteps: [...allSteps],
         showOnFinalPage: true,
         impressions: 0,
@@ -5567,6 +5988,7 @@ export class VaultStore {
         adId: 'rad_seed_abscloud_zone1',
         title: 'AbsCloud Ad Script (Zone 1)',
         adType: 'html_embed',
+        websiteSource: defaultWebsiteSource,
         placements: [...defaultPlacements],
         placementLabel: 'Partner Ad Tag',
         headline: 'AbsCloud Ad Script (Zone 1)',
@@ -5576,6 +5998,7 @@ export class VaultStore {
         customHtml: '<script data-cfasync="false" src="https://abscloud.org/1/972e32886ca3f8545dbaf2dd2684b8c7"></script>',
         badgeText: 'Ad',
         active: true,
+        slotOrder: 2,
         assignedSteps: [...allSteps],
         showOnFinalPage: true,
         impressions: 0,
@@ -5587,6 +6010,7 @@ export class VaultStore {
         adId: 'rad_seed_bauval_zone14',
         title: 'Bauval Ad Script (Zone 14)',
         adType: 'html_embed',
+        websiteSource: defaultWebsiteSource,
         placements: [...defaultPlacements],
         placementLabel: 'Partner Ad Tag',
         headline: 'Bauval Ad Script (Zone 14)',
@@ -5596,6 +6020,7 @@ export class VaultStore {
         customHtml: '<script data-cfasync="false" src="https://bauval.org/14/9c6b1d397c7c12c1adeeeb6d11ac453a"></script>',
         badgeText: 'Ad',
         active: true,
+        slotOrder: 3,
         assignedSteps: [...allSteps],
         showOnFinalPage: true,
         impressions: 0,
@@ -5607,6 +6032,7 @@ export class VaultStore {
         adId: 'rad_seed_bauval_container21',
         title: 'Bauval Native Banner (Zone 21)',
         adType: 'html_embed',
+        websiteSource: defaultWebsiteSource,
         placements: [...defaultPlacements],
         placementLabel: 'Sponsored Banner',
         headline: 'Bauval Native Banner (Zone 21)',
@@ -5617,6 +6043,7 @@ export class VaultStore {
           '<script async fetchpriority="high" data-cfasync="false" src="https://bauval.org/21/79eeb45f0d7aa9e99d83c9a9b74c5229"></script>\n<div id="container-79eeb45f0d7aa9e99d83c9a9b74c5229"></div>',
         badgeText: 'Sponsored',
         active: true,
+        slotOrder: 4,
         assignedSteps: [...allSteps],
         showOnFinalPage: true,
         impressions: 0,
@@ -5631,6 +6058,7 @@ export class VaultStore {
         this.state.redirectAds.push(seed);
       }
     }
+    this.normalizeRedirectAdSlots();
     this.state.defaultPartnerAdsSeeded = true;
     this.persist();
     return true;
@@ -5641,6 +6069,8 @@ export class VaultStore {
       adId?: string;
       title: string;
       adType?: RedirectAdvertisement['adType'];
+      websiteSource?: string;
+      slotOrder?: number;
       placements?: SiteAdPlacement[];
       placementLabel?: string;
       headline?: string;
@@ -5735,15 +6165,23 @@ export class VaultStore {
     }
     const placements = Array.from(finalPlacementSet);
 
+    const defaultWebsiteSource = (this.state.websiteSettings.siteDomain || 'linkearn.qd.je').trim();
+    const cleanedWebsiteSource =
+      typeof input.websiteSource === 'string'
+        ? input.websiteSource.replace(/[<>]/g, '').trim().slice(0, 120)
+        : '';
+
     this.state.defaultPartnerAdsSeeded = true;
     const now = new Date().toISOString();
-    const existing = input.adId
-      ? this.state.redirectAds.find((a) => a.adId === input.adId)
-      : undefined;
+    const existingIdx = input.adId
+      ? this.state.redirectAds.findIndex((a) => a.adId === input.adId)
+      : -1;
+    const existing = existingIdx >= 0 ? this.state.redirectAds[existingIdx] : undefined;
 
     if (existing) {
       existing.title = title.slice(0, 100);
       existing.adType = adType;
+      existing.websiteSource = cleanedWebsiteSource || existing.websiteSource || defaultWebsiteSource;
       existing.placements = placements;
       existing.placementLabel = String(input.placementLabel || existing.placementLabel || 'Sponsored').slice(0, 60);
       existing.headline = headline.slice(0, 140);
@@ -5757,21 +6195,43 @@ export class VaultStore {
       existing.assignedSteps = assignedSteps;
       existing.showOnFinalPage = showOnFinalPage;
       existing.updatedAt = now;
+
+      if (typeof input.slotOrder === 'number' && Number.isFinite(input.slotOrder) && input.slotOrder >= 1) {
+        const clampedIndex = Math.max(
+          0,
+          Math.min(this.state.redirectAds.length - 1, Math.floor(input.slotOrder) - 1)
+        );
+        this.state.redirectAds.splice(existingIdx, 1);
+        this.state.redirectAds.splice(clampedIndex, 0, existing);
+        this.state.redirectAds.forEach((a, idx) => {
+          a.slotOrder = idx + 1;
+        });
+      } else {
+        this.normalizeRedirectAdSlots();
+      }
+
       this.appendAuditLog({
         actorId,
         actorEmail,
         action: 'redirect_ad_updated',
         targetType: 'redirect_ad',
         targetId: existing.adId,
-        summary: `Updated advertisement "${existing.title}" (${placements.join(', ') || 'unassigned'})`,
+        summary: `Updated advertisement Slot ${existing.slotOrder} "${existing.title}" (${placements.join(', ') || 'unassigned'})`,
       });
       return { ok: true, ad: existing };
     }
+
+    const desiredSlot =
+      typeof input.slotOrder === 'number' && Number.isFinite(input.slotOrder) && input.slotOrder >= 1
+        ? Math.floor(input.slotOrder)
+        : this.state.redirectAds.length + 1;
+    const insertIdx = Math.max(0, Math.min(this.state.redirectAds.length, desiredSlot - 1));
 
     const created: RedirectAdvertisement = {
       adId: `rad_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
       title: title.slice(0, 100),
       adType,
+      websiteSource: cleanedWebsiteSource || defaultWebsiteSource,
       placements,
       placementLabel: String(input.placementLabel || 'Sponsored Placement').slice(0, 60),
       headline: headline.slice(0, 140),
@@ -5782,6 +6242,7 @@ export class VaultStore {
       customHtml: adType === 'html_embed' ? customHtml : undefined,
       badgeText: input.badgeText ? String(input.badgeText).trim().slice(0, 30) : 'Sponsored',
       active: typeof input.active === 'boolean' ? input.active : true,
+      slotOrder: insertIdx + 1,
       assignedSteps,
       showOnFinalPage,
       impressions: 0,
@@ -5789,16 +6250,52 @@ export class VaultStore {
       createdAt: now,
       updatedAt: now,
     };
-    this.state.redirectAds.unshift(created);
+    this.normalizeRedirectAdSlots();
+    this.state.redirectAds.splice(insertIdx, 0, created);
+    this.state.redirectAds.forEach((a, idx) => {
+      a.slotOrder = idx + 1;
+    });
     this.appendAuditLog({
       actorId,
       actorEmail,
       action: 'redirect_ad_created',
       targetType: 'redirect_ad',
       targetId: created.adId,
-      summary: `Created advertisement "${created.title}" (${placements.join(', ') || 'redirect steps'})`,
+      summary: `Created advertisement Slot ${created.slotOrder} "${created.title}" (${placements.join(', ') || 'redirect steps'})`,
     });
     return { ok: true, ad: created };
+  }
+
+  reorderRedirectAd(
+    adId: string,
+    direction: 'up' | 'down',
+    actorId: string,
+    actorEmail: string
+  ): { ok: boolean; error?: string; ads: RedirectAdvertisement[] } {
+    this.normalizeRedirectAdSlots();
+    const idx = this.state.redirectAds.findIndex((a) => a.adId === adId);
+    if (idx === -1) {
+      return { ok: false, error: 'Advertisement not found.', ads: this.listRedirectAds() };
+    }
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= this.state.redirectAds.length) {
+      return { ok: true, ads: this.listRedirectAds() };
+    }
+    const [moved] = this.state.redirectAds.splice(idx, 1);
+    this.state.redirectAds.splice(targetIdx, 0, moved);
+    this.state.redirectAds.forEach((a, i) => {
+      a.slotOrder = i + 1;
+    });
+    moved.updatedAt = new Date().toISOString();
+    this.appendAuditLog({
+      actorId,
+      actorEmail,
+      action: 'redirect_ad_reordered',
+      targetType: 'redirect_ad',
+      targetId: adId,
+      summary: `Moved "${moved.title}" to Slot ${moved.slotOrder}`,
+    });
+    return { ok: true, ads: this.listRedirectAds() };
   }
 
   deleteRedirectAd(adId: string, actorId: string, actorEmail: string): boolean {
@@ -5806,6 +6303,7 @@ export class VaultStore {
     if (idx === -1) return false;
     this.state.defaultPartnerAdsSeeded = true;
     const [removed] = this.state.redirectAds.splice(idx, 1);
+    this.normalizeRedirectAdSlots();
     for (const step of this.state.redirectStepConfigs) {
       if (step.adId === adId) step.adId = undefined;
     }
@@ -5821,6 +6319,40 @@ export class VaultStore {
       summary: `Deleted advertisement "${removed.title}"`,
     });
     return true;
+  }
+
+  exportSafeStateBackup() {
+    return {
+      exportedAt: new Date().toISOString(),
+      schemaVersion: this.state.schemaVersion,
+      websiteSettings: this.getWebsiteSettings(),
+      adSettings: this.getAdSettings(),
+      adsenseConfig: this.getAdSenseConfig(),
+      redirectStepConfigs: this.getRedirectStepConfigs(),
+      finalDownloadConfig: this.getFinalDownloadConfig(),
+      redirectAds: this.listRedirectAds(),
+      users: this.state.users
+        .filter((u) => u.status !== 'deleted')
+        .map((u) => ({
+          id: u.id,
+          email: normalizeAccountEmail(u.email),
+          fullName: u.fullName,
+          username: u.username,
+          status: u.status,
+          emailVerified: u.emailVerified,
+          referralCode: u.referralCode,
+          historicalIds: u.historicalIds || [],
+          createdAt: u.createdAt,
+        })),
+      userWallets: this.state.userWallets.map((w) => ({ ...w })),
+      apiShortLinks: this.state.apiShortLinks.map((l) => ({
+        ...l,
+        passwordHash: undefined,
+      })),
+      uploadedFiles: this.state.uploadedFiles.map((f) => ({ ...f })),
+      withdrawals: this.state.withdrawals.map((w) => ({ ...w })),
+      walletTransactions: this.state.walletTransactions.slice(0, 500),
+    };
   }
 
   recordAdImpression(adId: string): void {

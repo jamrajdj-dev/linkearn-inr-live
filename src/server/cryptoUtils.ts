@@ -1,16 +1,42 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { resolveVaultDir } from './storagePaths.ts';
 
-let ephemeralSecret: string | null = null;
+let cachedSigningSecret: string | null = null;
+let cachedSecretDir = '';
 
 function getSigningSecret(): string {
   const envSecret = process.env.LINKEARN_SESSION_SECRET?.trim();
   if (envSecret && envSecret.length >= 16) {
     return envSecret;
   }
-  if (!ephemeralSecret) {
-    ephemeralSecret = crypto.randomBytes(32).toString('hex');
+  const vaultDir = resolveVaultDir();
+  if (cachedSigningSecret && cachedSecretDir === vaultDir) {
+    return cachedSigningSecret;
   }
-  return ephemeralSecret;
+  try {
+    fs.mkdirSync(vaultDir, { recursive: true, mode: 0o700 });
+    const secretFile = path.join(vaultDir, '.session.secret');
+    if (fs.existsSync(secretFile)) {
+      const existing = fs.readFileSync(secretFile, 'utf8').trim();
+      if (existing.length >= 32) {
+        cachedSigningSecret = existing;
+        cachedSecretDir = vaultDir;
+        return existing;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+    cachedSigningSecret = generated;
+    cachedSecretDir = vaultDir;
+    return generated;
+  } catch {
+    if (!cachedSigningSecret) {
+      cachedSigningSecret = crypto.randomBytes(32).toString('hex');
+    }
+    return cachedSigningSecret;
+  }
 }
 
 export function signPayload(payload: Record<string, unknown>): string {

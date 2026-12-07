@@ -4,10 +4,12 @@ import {
   buildCpmTerminalDataset,
   buildGeoRateLadder,
   buildPayoutTiers,
+  computeCandleMeasure,
   priceToSvgY,
+  sliceZoomCandles,
 } from './cpmTerminalModel.ts';
 
-test('buildCpmTerminalDataset anchors cleanly to ₹200 default CPM with zero clicks', () => {
+test('buildCpmTerminalDataset generates smooth baseline OHLC candles anchored to ₹200 default CPM with zero clicks', () => {
   const dataset = buildCpmTerminalDataset({
     nowMs: Date.UTC(2026, 11, 2, 12, 0, 0),
     timeframe: '24h',
@@ -15,6 +17,7 @@ test('buildCpmTerminalDataset anchors cleanly to ₹200 default CPM with zero cl
     selectedGeo: 'IN',
     activeCpmPaise: 20000,
     perCompletionPaise: 20,
+    minWithdrawalPaise: 10000,
     countryRatesPaise: {
       IN: 20000,
       GLOBAL: 20000,
@@ -34,12 +37,29 @@ test('buildCpmTerminalDataset anchors cleanly to ₹200 default CPM with zero cl
   assert.equal(dataset.candles.length, 24);
   assert.equal(dataset.hasLiveActivity, false);
   assert.equal(dataset.totalValidCount, 0);
-  assert.equal(dataset.candles[0].closePaise, 20000);
   assert.equal(dataset.candles[23].closePaise, 20000);
-  assert.ok(dataset.yMinPaise < 20000 && dataset.yMaxPaise > 20000);
+  assert.ok(dataset.highPaise > 20000 && dataset.lowPaise < 20000);
+  assert.ok(dataset.candles.some((c) => c.closePaise > c.openPaise));
+  assert.ok(dataset.candles.some((c) => c.closePaise < c.openPaise));
+  assert.ok(dataset.yMinPaise < dataset.lowPaise && dataset.yMaxPaise > dataset.highPaise);
 });
 
-test('buildCpmTerminalDataset tracks real valid clicks, blocked attempts, and cumulative earnings', () => {
+test('buildCpmTerminalDataset supports 1h timeframe with 12 five-minute candles', () => {
+  const dataset = buildCpmTerminalDataset({
+    nowMs: Date.UTC(2026, 11, 2, 12, 0, 0),
+    timeframe: '1h',
+    metric: 'cpm',
+    selectedGeo: 'IN',
+    activeCpmPaise: 25000,
+    perCompletionPaise: 25,
+  });
+
+  assert.equal(dataset.candles.length, 12);
+  assert.equal(dataset.candles[11].closePaise, 25000);
+  assert.match(dataset.candles[0].label, /^\d{2}:\d{2}$/);
+});
+
+test('buildCpmTerminalDataset tracks real valid clicks, blocked attempts, payout progress, and cumulative earnings', () => {
   const nowMs = Date.UTC(2026, 11, 2, 12, 0, 0);
   const clicks = [
     {
@@ -98,6 +118,19 @@ test('buildCpmTerminalDataset tracks real valid clicks, blocked attempts, and cu
     selectedGeo: 'IN',
     activeCpmPaise: 20000,
     perCompletionPaise: 20,
+    minWithdrawalPaise: 10000,
+    wallet: {
+      walletId: 'w1',
+      userId: 'u1',
+      currency: 'INR',
+      availableBalancePaise: 5000,
+      pendingBalancePaise: 0,
+      totalEarningsPaise: 5000,
+      totalWithdrawalsPaise: 0,
+      todayEarningsPaise: 40,
+      referralEarningsPaise: 0,
+      updatedAt: new Date(nowMs).toISOString(),
+    },
     clicks,
     transactions,
     links: [
@@ -133,7 +166,7 @@ test('buildCpmTerminalDataset tracks real valid clicks, blocked attempts, and cu
         scanDetails: 'ok',
         status: 'active',
         hasPassword: false,
-        downloadCount: 1,
+        downloadCount: 3,
         eligibleDownloads: 1,
         blockedDownloads: 0,
         earningsPaise: 20,
@@ -147,9 +180,34 @@ test('buildCpmTerminalDataset tracks real valid clicks, blocked attempts, and cu
   assert.equal(earningsView.hasLiveActivity, true);
   assert.equal(earningsView.totalValidCount, 2);
   assert.equal(earningsView.blockedCount, 1);
+  assert.equal(earningsView.totalDownloadsCount, 3);
   assert.equal(earningsView.windowEarningsPaise, 40);
+  assert.equal(earningsView.payoutProgressPct, 50);
   assert.equal(earningsView.candles[13].closePaise, 40);
   assert.equal(earningsView.topAssets[0].originalFileName, 'setup-pack.zip');
+});
+
+test('sliceZoomCandles and computeCandleMeasure accurately zoom and measure bar ranges', () => {
+  const dataset = buildCpmTerminalDataset({
+    nowMs: Date.UTC(2026, 11, 2, 12, 0, 0),
+    timeframe: '30d',
+    metric: 'cpm',
+    selectedGeo: 'IN',
+    activeCpmPaise: 20000,
+    perCompletionPaise: 20,
+  });
+
+  const fullZoom = sliceZoomCandles(dataset.candles, 0, 'cpm', dataset.benchmarkCpmPaise);
+  const zoomedIn = sliceZoomCandles(dataset.candles, 2, 'cpm', dataset.benchmarkCpmPaise);
+
+  assert.equal(fullZoom.visibleCandles.length, 30);
+  assert.ok(zoomedIn.visibleCandles.length < 30 && zoomedIn.visibleCandles.length >= 6);
+  assert.equal(zoomedIn.visibleCandles[zoomedIn.visibleCandles.length - 1].closePaise, 20000);
+
+  const measure = computeCandleMeasure(zoomedIn.visibleCandles, 0, zoomedIn.visibleCandles.length - 1);
+  assert.ok(measure !== null);
+  assert.equal(measure.barsCount, zoomedIn.visibleCandles.length);
+  assert.equal(measure.toPricePaise, 20000);
 });
 
 test('Admin CPM override updates geo ladder, payout tiers, and 30d timeframe bounds', () => {

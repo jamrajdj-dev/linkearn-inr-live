@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Area,
-  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -33,12 +31,13 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
-import { formatINR, getCurrencyMeta } from '../lib/core/economics';
+import { formatINR } from '../lib/core/economics';
 import { formatBytes } from '../lib/core/fileValidator';
 import { shareShortLink } from '../lib/core/shareUtils';
 import { AppLink } from '../lib/router';
 import { LiveCpmBanner } from '../components/LiveCpmBanner';
-import { AnimatedTabPanel, MotionCard, StaggerGrid, StaggerItem } from '../components/PageMotion';
+import { MotionCard, StaggerGrid, StaggerItem } from '../components/PageMotion';
+import { CpmTradingDashboardPage } from './CpmTradingDashboardPage';
 import { useToast } from '../components/ToastProvider';
 import type {
   ClickEventRecord,
@@ -49,7 +48,6 @@ import type {
 } from '../types/linkearn';
 
 type AnalyticsWindow = 'today' | '7d' | '30d' | 'custom';
-type TrendMetric = 'combined' | 'clicks' | 'earnings';
 
 function toMillis(ts: unknown): number {
   if (!ts) return 0;
@@ -80,7 +78,6 @@ export function DashboardOverview({ analyticsMode = false }: { analyticsMode?: b
   const [dbStats, setDbStats] = useState<UserDashboardStats | null>(null);
   const [payoutLabel, setPayoutLabel] = useState<string>('Not linked');
   const [analyticsWindow, setAnalyticsWindow] = useState<AnalyticsWindow>('today');
-  const [trendMetric, setTrendMetric] = useState<TrendMetric>('combined');
   const [loading, setLoading] = useState(true);
   const [globalCpmPaise, setGlobalCpmPaise] = useState(activeCpmPaise || 20000);
 
@@ -251,22 +248,6 @@ export function DashboardOverview({ analyticsMode = false }: { analyticsMode?: b
     });
   }, [clicks, analyticsWindow]);
 
-  const analyticsSeries = useMemo(() => {
-    const labels =
-      analyticsWindow === 'today'
-        ? ['12 AM', '4 AM', '8 AM', '12 PM', '4 PM', '8 PM', 'Now']
-        : analyticsWindow === '7d'
-          ? ['Day 1', 'Day 2', 'Day 3', 'Day 4', 'Day 5', 'Day 6', 'Today']
-          : ['W1', 'W2', 'W3', 'W4'];
-
-    const estEarningsRupees = Number(((wallet?.totalEarningsPaise ?? 0) / 100).toFixed(2));
-    return labels.map((label, idx) => ({
-      label,
-      clicks: idx === labels.length - 1 ? filteredClicks.length || metrics.validClicks : 0,
-      earnings: idx === labels.length - 1 ? estEarningsRupees : 0,
-    }));
-  }, [analyticsWindow, filteredClicks.length, metrics.validClicks, wallet?.totalEarningsPaise]);
-
   const topology = useMemo(() => {
     const counts = {
       mobile: 0,
@@ -429,77 +410,7 @@ export function DashboardOverview({ analyticsMode = false }: { analyticsMode?: b
           </div>
         </div>
 
-        <MotionCard delay={0.04} highlight className="bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-[#f5f7ff]">
-                  Performance Trend
-                </h3>
-                <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-[#120e1f] text-[10px] font-medium text-slate-600 dark:text-[#8b849b] capitalize">
-                  {analyticsWindow}
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-[#8b849b] tabular-nums">
-                Clicks: <span className="font-semibold text-slate-900 dark:text-white">{filteredClicks.length}</span> ·{' '}
-                Total Earnings:{' '}
-                <span className="font-semibold text-[#16a36a] dark:text-[#2ecc71]">
-                  {formatINR(wallet?.totalEarningsPaise ?? 0)}
-                </span>
-              </p>
-            </div>
-
-            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#120e1f] border border-slate-200 dark:border-[#2a2342]">
-              {(['combined', 'clicks', 'earnings'] as TrendMetric[]).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setTrendMetric(m)}
-                  className={`px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider rounded transition-colors ${
-                    trendMetric === m
-                      ? 'bg-[#8a2be2]/20 text-[#7c3aed] dark:text-[#c084fc]'
-                      : 'text-slate-500 dark:text-[#8b849b]'
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <AnimatedTabPanel tabKey={`${analyticsWindow}-${trendMetric}`}>
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={analyticsSeries} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" opacity={0.15} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="#64748b" />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11 }} stroke="#64748b" />
-                  <Tooltip />
-                  {(trendMetric === 'combined' || trendMetric === 'clicks') && (
-                    <Area
-                      type="monotone"
-                      dataKey="clicks"
-                      name="Verified Clicks"
-                      stroke="#8a2be2"
-                      fill="#8a2be2"
-                      fillOpacity={0.18}
-                    />
-                  )}
-                  {(trendMetric === 'combined' || trendMetric === 'earnings') && (
-                    <Area
-                      type="monotone"
-                      dataKey="earnings"
-                      name={`Earnings (${getCurrencyMeta(settings.currency).code})`}
-                      stroke="#2ecc71"
-                      fill="#2ecc71"
-                      fillOpacity={0.14}
-                    />
-                  )}
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </AnimatedTabPanel>
-        </MotionCard>
+        <CpmTradingDashboardPage embedded />
 
         <MotionCard delay={0.1} wipe className="bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">

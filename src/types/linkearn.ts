@@ -723,6 +723,7 @@ export interface RedirectAdvertisement {
   adId: string;
   title: string;
   adType: 'banner' | 'native' | 'sponsor_card' | 'script_notice' | 'image_banner' | 'html_embed';
+  websiteSource?: string;
   placements?: SiteAdPlacement[];
   placementLabel: string;
   headline: string;
@@ -733,6 +734,7 @@ export interface RedirectAdvertisement {
   customHtml?: string;
   badgeText?: string;
   active: boolean;
+  slotOrder?: number;
   assignedSteps: number[]; // e.g. [1, 3, 5] for redirect steps
   showOnFinalPage: boolean;
   impressions: number;
