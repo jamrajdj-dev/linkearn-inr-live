@@ -301,3 +301,87 @@ test('Subscriber registration persists fullName, Gmail, mobileNumber, createdAt,
   }
 });
 
+test('Full multi-line script+div ad code, pause/activate, reorder, and delete persist across VaultStore restart', () => {
+  const dir = makeTempVaultDir();
+  try {
+    const store1 = new VaultStore(dir);
+    const fullSnippet = [
+      '<script async fetchpriority="high" data-cfasync="false" src="https://external-net.example/zone/abc123.js"></script>',
+      '<div id="container-abc123-zone" data-network="external-net"></div>',
+      '<div class="fallback-banner"><a href="https://external-net.example/offer" rel="noopener">Partner Offer</a></div>',
+    ].join('\n');
+
+    const created = store1.upsertRedirectAd(
+      {
+        title: 'External Multi-Line Widget',
+        adType: 'html_embed',
+        websiteSource: 'external-net.example',
+        customHtml: fullSnippet,
+        placements: ['redirect_steps', 'final_page'],
+        assignedSteps: [1, 2, 3, 4],
+        showOnFinalPage: true,
+        active: true,
+      },
+      'adm_1',
+      'admin@linkearn.qd.je'
+    );
+    assert.equal(created.ok, true);
+    const adId = created.ad!.adId;
+
+    const second = store1.upsertRedirectAd(
+      {
+        title: 'Second Direct Smartlink',
+        adType: 'sponsor_card',
+        websiteSource: 'linkearn.qd.je · Smartlink',
+        headline: 'Direct Offer',
+        targetUrl: 'https://smart.example.org/go?id=42',
+        placements: ['redirect_steps'],
+        active: true,
+      },
+      'adm_1',
+      'admin@linkearn.qd.je'
+    );
+    assert.equal(second.ok, true);
+
+    // Pause first ad and move second ad up to Slot 1
+    const paused = store1.upsertRedirectAd(
+      {
+        ...created.ad!,
+        active: false,
+      },
+      'adm_1',
+      'admin@linkearn.qd.je'
+    );
+    assert.equal(paused.ok, true);
+    const moved = store1.reorderRedirectAd(second.ad!.adId, 'up', 'adm_1', 'admin@linkearn.qd.je');
+    assert.equal(moved.ok, true);
+
+    // Reload fresh VaultStore from disk (simulates restart / persistent disk mount)
+    const store2 = new VaultStore(dir);
+    const allAds = store2.listRedirectAds();
+    assert.equal(allAds.length, 2);
+    assert.equal(allAds[0].adId, second.ad!.adId);
+    assert.equal(allAds[0].slotOrder, 1);
+
+    const savedWidget = allAds.find((a) => a.adId === adId);
+    assert.ok(savedWidget);
+    assert.equal(savedWidget.customHtml, fullSnippet);
+    assert.equal(savedWidget.websiteSource, 'external-net.example');
+    assert.equal(savedWidget.active, false);
+
+    // Paused ad must not be served publicly, active ad must be served
+    const publicStepAds = store2.listPublicAdsForPlacement('redirect_steps');
+    assert.equal(publicStepAds.length, 1);
+    assert.equal(publicStepAds[0].adId, second.ad!.adId);
+
+    // Delete first ad and confirm deletion persists across reload
+    assert.equal(store2.deleteRedirectAd(adId, 'adm_1', 'admin@linkearn.qd.je'), true);
+    const store3 = new VaultStore(dir);
+    assert.equal(store3.listRedirectAds().length, 1);
+    assert.equal(store3.listRedirectAds()[0].adId, second.ad!.adId);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+

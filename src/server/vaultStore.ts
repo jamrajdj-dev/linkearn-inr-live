@@ -1132,6 +1132,19 @@ export class VaultStore {
       }
     }
 
+    for (const pay of stateRef.payoutTransactions) {
+      const targetUid = resolveTargetUid(pay.userId, pay.userEmail);
+      if (targetUid && pay.userId !== targetUid) {
+        pay.userId = targetUid;
+        changed = true;
+      }
+      const resolvedEmail = userEmailMap.get(pay.userId);
+      if (resolvedEmail && pay.userEmail !== resolvedEmail) {
+        pay.userEmail = resolvedEmail;
+        changed = true;
+      }
+    }
+
     const remapOwnerField = (items: Array<{ ownerId: string }>) => {
       for (const item of items) {
         const targetUid = resolveTargetUid(item.ownerId);
@@ -1153,7 +1166,6 @@ export class VaultStore {
 
     remapUserField(stateRef.upiAccounts);
     remapUserField(stateRef.bankAccounts);
-    remapUserField(stateRef.payoutTransactions);
     remapUserField(stateRef.supportTickets);
     remapUserField(stateRef.userNotifications);
     remapUserField(stateRef.userSessions);
@@ -5172,6 +5184,262 @@ export class VaultStore {
 
   adminListPayoutTransactions(): PayoutTransactionRecord[] {
     return [...this.state.payoutTransactions];
+  }
+
+  listUserPayoutTransactions(userId: string): PayoutTransactionRecord[] {
+    const matcher = this.getIdentityMatcher(userId);
+    return this.state.payoutTransactions.filter((p) =>
+      matcher.matchesOwner(p.userId, p.userEmail)
+    );
+  }
+
+  getAdminUserActivityDetail(userId: string): {
+    uploadedFiles: UploadedFileRecord[];
+    shortLinks: Array<Omit<StoredApiShortLink, 'passwordHash'>>;
+    payouts: PayoutTransactionRecord[];
+    activitySummary: {
+      totalFiles: number;
+      totalFileDownloads: number;
+      totalEligibleFileDownloads: number;
+      fileEarningsPaise: number;
+      totalShortLinks: number;
+      urlShortLinksCount: number;
+      fileShortLinksCount: number;
+      totalClicks: number;
+      totalValidClicks: number;
+      totalValidUrlClicks: number;
+      combinedValidEvents: number;
+      linkEarningsPaise: number;
+      urlLinkEarningsPaise: number;
+      ratePerValidDownloadPaise: number;
+      globalCpmPaise: number;
+      estimatedEarningsFromValidEventsPaise: number;
+      creditedActivityEarningsPaise: number;
+    };
+  } {
+    const uploadedFiles = this.listUploadedFiles(userId);
+    const shortLinks = this.listApiShortLinks(userId).map((link) => {
+      const { passwordHash: _passwordHash, ...safeLink } = link;
+      return safeLink;
+    });
+    const payouts = this.listUserPayoutTransactions(userId);
+
+    const fileCodes = new Set(uploadedFiles.map((f) => f.shortCode));
+    const urlOnlyLinks = shortLinks.filter(
+      (l) => !fileCodes.has(l.shortCode) && (l.targetType || (l.fileId ? 'file' : 'url')) === 'url'
+    );
+    const fileShortLinksCount = shortLinks.length - urlOnlyLinks.length;
+
+    const totalFileDownloads = uploadedFiles.reduce((s, f) => s + (f.downloadCount || 0), 0);
+    const totalEligibleFileDownloads = uploadedFiles.reduce(
+      (s, f) => s + (f.eligibleDownloads || 0),
+      0
+    );
+    const fileEarningsPaise = uploadedFiles.reduce((s, f) => s + (f.earningsPaise || 0), 0);
+
+    const totalClicks = shortLinks.reduce((s, l) => s + (l.totalClicks || 0), 0);
+    const totalValidClicks = shortLinks.reduce((s, l) => s + (l.eligibleClicks || 0), 0);
+    const totalValidUrlClicks = urlOnlyLinks.reduce((s, l) => s + (l.eligibleClicks || 0), 0);
+    const linkEarningsPaise = shortLinks.reduce((s, l) => s + (l.earningsPaise || 0), 0);
+    const urlLinkEarningsPaise = urlOnlyLinks.reduce((s, l) => s + (l.earningsPaise || 0), 0);
+
+    const combinedValidEvents = totalEligibleFileDownloads + totalValidUrlClicks;
+    const ratePerValidDownloadPaise = Math.max(
+      1,
+      Math.round(Number(this.state.websiteSettings.clickRatePaise || 20))
+    );
+    const globalCpmPaise = Math.max(
+      100,
+      Math.round(Number(this.state.adSettings.globalCpmPaise || ratePerValidDownloadPaise * 1000))
+    );
+
+    return {
+      uploadedFiles,
+      shortLinks,
+      payouts,
+      activitySummary: {
+        totalFiles: uploadedFiles.length,
+        totalFileDownloads,
+        totalEligibleFileDownloads,
+        fileEarningsPaise,
+        totalShortLinks: shortLinks.length,
+        urlShortLinksCount: urlOnlyLinks.length,
+        fileShortLinksCount,
+        totalClicks,
+        totalValidClicks,
+        totalValidUrlClicks,
+        combinedValidEvents,
+        linkEarningsPaise,
+        urlLinkEarningsPaise,
+        ratePerValidDownloadPaise,
+        globalCpmPaise,
+        estimatedEarningsFromValidEventsPaise: combinedValidEvents * ratePerValidDownloadPaise,
+        creditedActivityEarningsPaise: fileEarningsPaise + urlLinkEarningsPaise,
+      },
+    };
+  }
+
+  adminDirectPayUser(params: {
+    userId: string;
+    amountPaise: number;
+    method?: 'upi' | 'bank_transfer';
+    destinationLabel?: string;
+    utrReference?: string;
+    payoutDate?: string;
+    notes?: string;
+    actorId: string;
+    actorEmail: string;
+  }): {
+    ok: boolean;
+    error?: string;
+    wallet?: UserWalletSummary;
+    withdrawal?: WithdrawalRecord;
+    payout?: PayoutTransactionRecord;
+  } {
+    const amount = Math.round(params.amountPaise);
+    if (!Number.isInteger(amount) || amount <= 0) {
+      return { ok: false, error: 'Payment amount must be a positive INR amount.' };
+    }
+    const cleanUtr = String(params.utrReference || '').trim();
+    if (cleanUtr.length > 0 && (cleanUtr.length < 6 || cleanUtr.length > 64)) {
+      return { ok: false, error: 'UTR / Transaction ID must be 6-64 characters when provided.' };
+    }
+
+    const user = this.findUserByAnyId(params.userId);
+    if (!user || user.status === 'deleted') {
+      return { ok: false, error: 'User not found.' };
+    }
+
+    const wallet = this.getOrCreateWallet(user.id);
+    if (wallet.availableBalancePaise < amount) {
+      return {
+        ok: false,
+        error: `Payment exceeds available balance (${formatCurrency(wallet.availableBalancePaise, 'INR')}).`,
+      };
+    }
+
+    const method: 'upi' | 'bank_transfer' =
+      params.method === 'bank_transfer' ? 'bank_transfer' : 'upi';
+    const cleanNote = String(params.notes || '').trim().slice(0, 240);
+    const now = new Date().toISOString();
+    const rawDate = String(params.payoutDate || '').trim();
+    const payoutDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : now.slice(0, 10);
+    const normalizedEmail = normalizeAccountEmail(user.email);
+
+    let defaultDest = method === 'upi' ? 'Direct UPI Payout' : 'Direct Bank Transfer';
+    let maskedDest = normalizedEmail;
+    if (method === 'upi') {
+      const linkedUpi =
+        this.listUserUpiAccounts(user.id).find((u) => u.isDefault) ||
+        this.listUserUpiAccounts(user.id)[0];
+      if (linkedUpi) {
+        defaultDest = linkedUpi.upiId;
+        maskedDest = linkedUpi.upiId;
+      }
+    } else {
+      const linkedBank =
+        this.listUserBankAccounts(user.id).find((b) => b.isDefault) ||
+        this.listUserBankAccounts(user.id)[0];
+      if (linkedBank) {
+        defaultDest = `${linkedBank.bankName} (${linkedBank.ifscCode})`;
+        maskedDest = linkedBank.maskedAccountNumber;
+      }
+    }
+
+    const destinationLabel = String(params.destinationLabel || '').trim().slice(0, 120) || defaultDest;
+    const maskedDestination = params.destinationLabel?.trim()
+      ? destinationLabel
+      : maskedDest;
+
+    // Atomically deduct from available balance and increment Total Paid (totalWithdrawalsPaise)
+    wallet.availableBalancePaise -= amount;
+    wallet.totalWithdrawalsPaise += amount;
+    wallet.updatedAt = now;
+
+    const withdrawalId = `wd_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`;
+    const effectiveRef = cleanUtr || `PAYOUT-${withdrawalId.slice(-6).toUpperCase()}`;
+
+    const withdrawal: WithdrawalRecord = {
+      withdrawalId,
+      userId: user.id,
+      userEmail: normalizedEmail,
+      userName: user.fullName,
+      username: user.username,
+      amountPaise: amount,
+      method,
+      destinationLabel,
+      maskedDestination,
+      status: 'paid',
+      utrReference: cleanUtr || undefined,
+      payoutDate,
+      adminNote: cleanNote || 'Paid directly by Admin',
+      reviewedBy: params.actorEmail,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.state.withdrawals.unshift(withdrawal);
+
+    const payout: PayoutTransactionRecord = {
+      payoutId: `pay_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
+      withdrawalId,
+      userId: user.id,
+      userEmail: normalizedEmail,
+      method,
+      destinationLabel:
+        maskedDestination === destinationLabel
+          ? destinationLabel
+          : `${destinationLabel} · ${maskedDestination}`,
+      amountPaise: amount,
+      utrReference: effectiveRef,
+      payoutDate,
+      processedByAdminId: params.actorId,
+      processedByEmail: params.actorEmail,
+      notes: cleanNote || 'Paid directly by Admin',
+      createdAt: now,
+    };
+    this.state.payoutTransactions.unshift(payout);
+
+    const methodLabel = method === 'upi' ? 'UPI' : 'Bank';
+    const noteParts = [
+      `Paid via ${methodLabel} (Direct Admin Settlement)`,
+      cleanUtr ? `UTR: ${cleanUtr}` : '',
+      cleanNote ? cleanNote : '',
+    ].filter(Boolean);
+
+    this.appendWalletTx({
+      userId: user.id,
+      userEmail: normalizedEmail,
+      amountPaise: amount,
+      direction: 'debit',
+      type: 'withdrawal_settled',
+      status: 'completed',
+      reference: effectiveRef,
+      note: noteParts.join(' · '),
+      balanceAfterPaise: wallet.availableBalancePaise,
+    });
+
+    this.createUserPayoutNotification({
+      userId: user.id,
+      withdrawal,
+      payoutStatus: 'paid',
+      utrReference: cleanUtr || undefined,
+    });
+
+    this.appendAuditLog({
+      actorId: params.actorId,
+      actorEmail: params.actorEmail,
+      action: 'admin_direct_pay_user',
+      targetType: 'user_wallet',
+      targetId: user.id,
+      summary: `Direct paid & deducted ${formatCurrency(amount, 'INR')} for ${normalizedEmail} (${methodLabel}${cleanUtr ? `, UTR ${cleanUtr}` : ''})`,
+    });
+
+    return {
+      ok: true,
+      wallet: this.toWalletSummary(wallet),
+      withdrawal,
+      payout,
+    };
   }
 
   // ==========================================

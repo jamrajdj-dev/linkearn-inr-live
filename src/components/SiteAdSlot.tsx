@@ -18,19 +18,42 @@ export function clearInjectedPartnerAdScripts(): void {
     .forEach((el) => el.remove());
 }
 
-function createScriptElement(scriptDef: ParsedAdScript, markerKey: string, signature: string): HTMLScriptElement {
+function safeCssEscape(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value);
+  }
+  return value.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+}
+
+function createScriptElement(
+  scriptDef: ParsedAdScript,
+  markerKey: string,
+  signature: string,
+  onError?: () => void
+): HTMLScriptElement {
   const el = document.createElement('script');
   el.setAttribute('data-linkearn-ad-script', markerKey);
   el.setAttribute('data-linkearn-ad-sig', signature);
   if (scriptDef.type) el.type = scriptDef.type;
-  if (scriptDef.async) el.async = true;
+  // External ad scripts default to async when defer is not explicitly set so blocked/slow networks never stall page rendering or clicks.
+  if (scriptDef.async || (Boolean(scriptDef.src) && !scriptDef.defer)) {
+    el.async = true;
+  }
   if (scriptDef.defer) el.defer = true;
   if (scriptDef.fetchPriority) el.setAttribute('fetchpriority', scriptDef.fetchPriority);
   if (scriptDef.crossOrigin) el.crossOrigin = scriptDef.crossOrigin;
   if (scriptDef.referrerPolicy) el.referrerPolicy = scriptDef.referrerPolicy;
   for (const [k, v] of Object.entries(scriptDef.dataAttrs)) {
-    el.setAttribute(k, v);
+    try {
+      el.setAttribute(k, v);
+    } catch {
+      // Ignore malformed attribute names from pasted snippets
+    }
   }
+  el.addEventListener('error', () => {
+    el.setAttribute('data-linkearn-ad-failed', 'true');
+    onError?.();
+  });
   if (scriptDef.src) {
     el.src = scriptDef.src;
   } else if (scriptDef.inlineCode) {
@@ -92,27 +115,35 @@ function ScriptOnlyAdInjector({
     const sig = String(ad.customHtml || '');
     parsed.scripts.forEach((scriptDef, idx) => {
       const markerKey = `${ad.adId}:${idx}`;
-      const existing = body.querySelector<HTMLScriptElement>(
-        `script[data-linkearn-ad-script="${CSS.escape(markerKey)}"]`
-      );
-      if (existing) {
-        if (existing.getAttribute('data-linkearn-ad-sig') === sig) {
-          return;
+      try {
+        const existing = body.querySelector<HTMLScriptElement>(
+          `script[data-linkearn-ad-script="${safeCssEscape(markerKey)}"]`
+        );
+        if (existing) {
+          if (existing.getAttribute('data-linkearn-ad-sig') === sig) {
+            return;
+          }
+          existing.remove();
         }
-        existing.remove();
+        const scriptEl = createScriptElement(scriptDef, markerKey, sig);
+        body.appendChild(scriptEl);
+      } catch {
+        // Isolate malformed or blocked partner scripts so they never disrupt page clicks
       }
-      const scriptEl = createScriptElement(scriptDef, markerKey, sig);
-      body.appendChild(scriptEl);
     });
 
     return () => {
       parsed.scripts.forEach((_scriptDef, idx) => {
         const markerKey = `${ad.adId}:${idx}`;
-        body
-          .querySelectorAll<HTMLScriptElement>(
-            `script[data-linkearn-ad-script="${CSS.escape(markerKey)}"]`
-          )
-          .forEach((el) => el.remove());
+        try {
+          body
+            .querySelectorAll<HTMLScriptElement>(
+              `script[data-linkearn-ad-script="${safeCssEscape(markerKey)}"]`
+            )
+            .forEach((el) => el.remove());
+        } catch {
+          // Ignore cleanup errors
+        }
       });
     };
   }, [ad.adId, ad.customHtml, parsed]);
@@ -186,24 +217,33 @@ function VisibleHtmlEmbedCard({
         return;
       }
 
-      const doc = new DOMParser().parseFromString(parsed.markupHtml, 'text/html');
-      const frag = document.createDocumentFragment();
-      while (doc.body.firstChild) {
-        frag.appendChild(doc.body.firstChild);
+      try {
+        const doc = new DOMParser().parseFromString(parsed.markupHtml, 'text/html');
+        const frag = document.createDocumentFragment();
+        while (doc.body.firstChild) {
+          frag.appendChild(doc.body.firstChild);
+        }
+        host.appendChild(frag);
+      } catch {
+        setHasContent(false);
+        return;
       }
-      host.appendChild(frag);
     }
 
     const sig = String(ad.customHtml || '');
-    parsed.scripts.forEach((scriptDef, idx) => {
-      const markerKey = `${ad.adId}:embed:${idx}`;
-      const scriptEl = createScriptElement(scriptDef, markerKey, sig);
-      host.appendChild(scriptEl);
-    });
-
     const syncVisibility = () => {
       setHasContent(hasRenderedEmbedContent(host));
     };
+
+    parsed.scripts.forEach((scriptDef, idx) => {
+      const markerKey = `${ad.adId}:embed:${idx}`;
+      try {
+        const scriptEl = createScriptElement(scriptDef, markerKey, sig, syncVisibility);
+        host.appendChild(scriptEl);
+      } catch {
+        // Isolate failing partner embed scripts
+      }
+    });
 
     syncVisibility();
 
@@ -235,12 +275,12 @@ function VisibleHtmlEmbedCard({
       data-ad-populated={hasContent ? 'true' : 'false'}
       className={
         hasContent
-          ? `rounded-2xl border p-3.5 sm:p-4 space-y-2.5 ${
+          ? `pointer-events-auto rounded-2xl border p-3.5 sm:p-4 space-y-2.5 ${
               darkSurface
                 ? 'border-white/15 bg-white/10 text-white'
                 : 'border-slate-200 dark:border-[#2a2342] bg-white dark:bg-[#1a1528] text-slate-900 dark:text-[#f5f7ff]'
             }`
-          : 'w-full overflow-hidden !mt-0'
+          : 'pointer-events-none w-full h-0 overflow-hidden !mt-0'
       }
     >
       {hasContent && (
@@ -262,7 +302,7 @@ function VisibleHtmlEmbedCard({
                   ? 'bg-black/25 border border-white/10'
                   : 'bg-slate-50/70 dark:bg-[#120e1f]/70 border border-slate-100 dark:border-[#2a2342]/70'
               } p-2 sm:p-3`
-            : 'w-full flex flex-col items-center justify-center'
+            : 'pointer-events-none w-full flex flex-col items-center justify-center'
         }
       />
     </div>

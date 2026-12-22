@@ -55,12 +55,21 @@ test('detectPastedAdSnippet distinguishes bare direct ad URLs from HTML/script s
   assert.equal(direct?.kind, 'direct_url');
   assert.equal(direct?.adType, 'sponsor_card');
   assert.equal(direct?.targetUrl, 'https://araplhn.org/4/102930d4d01b94725e9fbc961c00d82e');
+  assert.equal(direct?.sourceHost, 'araplhn.org');
   assert.match(direct?.suggestedTitle || '', /araplhn\.org/);
 
   const scriptAd = detectPastedAdSnippet(
-    '<script data-cfasync="false" src="https://bauval.org/14/9c6b1d397c7c12c1adeeeb6d11ac453a"></script>'
+    '<script data-cfasync="false" src="https://www.bauval.org/14/9c6b1d397c7c12c1adeeeb6d11ac453a"></script>'
   );
   assert.equal(scriptAd?.kind, 'html_embed');
   assert.equal(scriptAd?.adType, 'html_embed');
+  assert.equal(scriptAd?.sourceHost, 'bauval.org');
   assert.match(scriptAd?.suggestedTitle || '', /bauval\.org/);
+
+  const htmlBanner = detectPastedAdSnippet(
+    '<a href="https://ads.example.net/click?zone=99" target="_blank"><img src="https://cdn.example.net/banner.png" alt="Ad" /></a>'
+  );
+  assert.equal(htmlBanner?.kind, 'html_embed');
+  assert.equal(htmlBanner?.sourceHost, 'ads.example.net');
 });
+

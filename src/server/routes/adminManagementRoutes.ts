@@ -47,13 +47,18 @@ export function registerAdminManagementRoutes(app: express.Express, deps: RouteD
         res.status(404).json({ error: 'User not found.' });
         return;
       }
+      const detail = vault.getAdminUserActivityDetail(user.id);
       res.json({
         user,
-        wallet: vault.getUserWallet(id),
-        upiAccounts: vault.listUserUpiAccounts(id),
-        bankAccounts: vault.listUserBankAccounts(id),
-        withdrawals: vault.listUserWithdrawals(id),
-        transactions: vault.listWalletTransactions(id, 100),
+        wallet: vault.getUserWallet(user.id),
+        upiAccounts: vault.listUserUpiAccounts(user.id),
+        bankAccounts: vault.listUserBankAccounts(user.id),
+        withdrawals: vault.listUserWithdrawals(user.id),
+        payouts: detail.payouts,
+        transactions: vault.listWalletTransactions(user.id, 100),
+        uploadedFiles: detail.uploadedFiles,
+        shortLinks: detail.shortLinks,
+        activitySummary: detail.activitySummary,
       });
     }
   );
@@ -173,6 +178,43 @@ export function registerAdminManagementRoutes(app: express.Express, deps: RouteD
         return;
       }
       res.json({ ok: true, wallet: result.wallet });
+    }
+  );
+
+  app.post(
+    '/api/admin/users/:id/direct-pay',
+    requireAdminAccess,
+    requirePermission('wallets:write'),
+    (req: AuthRequest, res) => {
+      const actor = getActorIdentity(req);
+      const { amountPaise, amountRupees, method, destinationLabel, utrReference, payoutDate, notes } =
+        req.body || {};
+      const computedPaise =
+        typeof amountPaise === 'number' && Number.isFinite(amountPaise)
+          ? Math.round(amountPaise)
+          : Math.round(Number(amountRupees || 0) * 100);
+
+      const result = vault.adminDirectPayUser({
+        userId: String(req.params.id || ''),
+        amountPaise: computedPaise,
+        method: method === 'bank_transfer' ? 'bank_transfer' : 'upi',
+        destinationLabel: typeof destinationLabel === 'string' ? destinationLabel : undefined,
+        utrReference: typeof utrReference === 'string' ? utrReference : undefined,
+        payoutDate: typeof payoutDate === 'string' ? payoutDate : undefined,
+        notes: typeof notes === 'string' ? notes : undefined,
+        actorId: actor.uid,
+        actorEmail: actor.email,
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      res.json({
+        ok: true,
+        wallet: result.wallet,
+        withdrawal: result.withdrawal,
+        payout: result.payout,
+      });
     }
   );
 

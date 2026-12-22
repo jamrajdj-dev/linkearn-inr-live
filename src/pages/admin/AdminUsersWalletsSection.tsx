@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import {
   Ban,
+  Banknote,
   Calendar,
   CheckCircle2,
   Copy,
   Eye,
+  FileText,
   KeyRound,
+  Link2,
   Mail,
   MessageCircle,
   MinusCircle,
@@ -13,6 +16,7 @@ import {
   PlusCircle,
   Search,
   ShieldAlert,
+  TrendingUp,
   UserCheck,
   Users,
   Wallet,
@@ -29,8 +33,10 @@ import { useToast } from '../../components/ToastProvider';
 import { apiFetch } from '../../lib/sessionMemory';
 import type {
   BankAccountSummary,
+  PayoutTransactionRecord,
   RegisteredUserView,
   UpiAccountSummary,
+  UploadedFileRecord,
   UserWalletSummary,
   WalletTransactionRecord,
   WithdrawalRecord,
@@ -42,13 +48,52 @@ export type AdminWalletRow = UserWalletSummary & {
   username: string;
 };
 
+interface AdminShortLinkItem {
+  shortCode: string;
+  destinationUrl: string;
+  title: string;
+  targetType?: 'url' | 'file';
+  fileName?: string;
+  status: string;
+  totalClicks?: number;
+  eligibleClicks?: number;
+  invalidClicks?: number;
+  downloadCount?: number;
+  earningsPaise?: number;
+  createdAt: string;
+}
+
+interface AdminUserActivitySummary {
+  totalFiles: number;
+  totalFileDownloads: number;
+  totalEligibleFileDownloads: number;
+  fileEarningsPaise: number;
+  totalShortLinks: number;
+  urlShortLinksCount: number;
+  fileShortLinksCount: number;
+  totalClicks: number;
+  totalValidClicks: number;
+  totalValidUrlClicks: number;
+  combinedValidEvents: number;
+  linkEarningsPaise: number;
+  urlLinkEarningsPaise: number;
+  ratePerValidDownloadPaise: number;
+  globalCpmPaise: number;
+  estimatedEarningsFromValidEventsPaise: number;
+  creditedActivityEarningsPaise: number;
+}
+
 interface InspectUserPayload {
   user: RegisteredUserView;
   wallet: UserWalletSummary;
   upiAccounts: UpiAccountSummary[];
   bankAccounts: BankAccountSummary[];
   withdrawals: WithdrawalRecord[];
+  payouts?: PayoutTransactionRecord[];
   transactions: WalletTransactionRecord[];
+  uploadedFiles?: UploadedFileRecord[];
+  shortLinks?: AdminShortLinkItem[];
+  activitySummary?: AdminUserActivitySummary;
 }
 
 export function AdminUsersWalletsSection({
@@ -92,6 +137,49 @@ export function AdminUsersWalletsSection({
   const [adjustRupees, setAdjustRupees] = useState('');
   const [adjustNote, setAdjustNote] = useState('');
   const [adjustSaving, setAdjustSaving] = useState(false);
+
+  // Direct Pay & Deduct ("Mark as Paid") Modal
+  const [payTarget, setPayTarget] = useState<{
+    userId: string;
+    userName: string;
+    userEmail: string;
+    availableBalancePaise: number;
+    totalWithdrawalsPaise: number;
+    defaultUpi?: string;
+    defaultBank?: string;
+  } | null>(null);
+  const [payRupees, setPayRupees] = useState('');
+  const [payMethod, setPayMethod] = useState<'upi' | 'bank_transfer'>('upi');
+  const [payDestination, setPayDestination] = useState('');
+  const [payUtr, setPayUtr] = useState('');
+  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [payNote, setPayNote] = useState('');
+  const [paySaving, setPaySaving] = useState(false);
+
+  // Quick Mark Pending Withdrawal Paid state inside User Detail modal
+  const [pendingPayBusyId, setPendingPayBusyId] = useState<string | null>(null);
+
+  const openDirectPay = (target: {
+    userId: string;
+    userName: string;
+    userEmail: string;
+    availableBalancePaise: number;
+    totalWithdrawalsPaise: number;
+    defaultUpi?: string;
+    defaultBank?: string;
+  }) => {
+    setPayTarget(target);
+    setPayRupees(
+      target.availableBalancePaise > 0
+        ? (target.availableBalancePaise / 100).toFixed(2)
+        : ''
+    );
+    setPayMethod(target.defaultUpi ? 'upi' : target.defaultBank ? 'bank_transfer' : 'upi');
+    setPayDestination(target.defaultUpi || target.defaultBank || '');
+    setPayUtr('');
+    setPayDate(new Date().toISOString().slice(0, 10));
+    setPayNote('');
+  };
 
   const openInspect = async (userId: string) => {
     setInspectLoading(true);
@@ -240,6 +328,102 @@ export function AdminUsersWalletsSection({
     }
   };
 
+  const submitDirectPay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payTarget || !canWriteWallets) return;
+    const rupees = Number(payRupees);
+    const amountPaise = Math.round(rupees * 100);
+    if (!Number.isFinite(rupees) || amountPaise <= 0) {
+      pushToast('Enter a valid positive INR payment amount.', 'error');
+      return;
+    }
+    if (amountPaise > payTarget.availableBalancePaise) {
+      pushToast(
+        `Amount cannot exceed available balance (${formatINR(payTarget.availableBalancePaise)}).`,
+        'error'
+      );
+      return;
+    }
+    const cleanUtr = payUtr.trim();
+    if (cleanUtr && (cleanUtr.length < 6 || cleanUtr.length > 64)) {
+      pushToast('Optional UTR / Transaction ID must be between 6 and 64 characters.', 'error');
+      return;
+    }
+    setPaySaving(true);
+    try {
+      const res = await apiFetch(
+        `/api/admin/users/${encodeURIComponent(payTarget.userId)}/direct-pay`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            amountPaise,
+            method: payMethod,
+            destinationLabel: payDestination.trim() || undefined,
+            utrReference: cleanUtr || undefined,
+            payoutDate: payDate,
+            notes: payNote.trim() || undefined,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        pushToast(data.error || 'Failed to mark payment as paid.', 'error');
+        return;
+      }
+      pushToast(
+        `Paid & deducted ${formatINR(amountPaise)} for ${payTarget.userEmail}. New balance: ${formatINR(
+          data.wallet?.availableBalancePaise ?? 0
+        )}.`,
+        'success'
+      );
+      const refreshedUserId = payTarget.userId;
+      setPayTarget(null);
+      await onReload();
+      if (inspectData?.user.id === refreshedUserId) {
+        await openInspect(refreshedUserId);
+      }
+    } catch {
+      pushToast('Network error recording payout.', 'error');
+    } finally {
+      setPaySaving(false);
+    }
+  };
+
+  const markPendingWithdrawalPaid = async (w: WithdrawalRecord) => {
+    if (!canWriteWallets) return;
+    setPendingPayBusyId(w.withdrawalId);
+    try {
+      const res = await apiFetch(
+        `/api/admin/withdrawals/${encodeURIComponent(w.withdrawalId)}/confirm-paid`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            payoutDate: new Date().toISOString().slice(0, 10),
+            notes: 'Marked Paid from User Details',
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        pushToast(data.error || 'Failed to mark withdrawal paid.', 'error');
+        return;
+      }
+      pushToast(`Marked ${w.withdrawalId} (${formatINR(w.amountPaise)}) as Paid.`, 'success');
+      await onReload();
+      if (inspectData?.user.id) {
+        await openInspect(inspectData.user.id);
+      }
+    } catch {
+      pushToast('Network error confirming withdrawal payout.', 'error');
+    } finally {
+      setPendingPayBusyId(null);
+    }
+  };
+
   const filteredUsers = users.filter((u) => {
     if (statusFilter !== 'all' && u.status !== statusFilter) return false;
     const q = search.trim().toLowerCase();
@@ -342,8 +526,16 @@ export function AdminUsersWalletsSection({
                       className="hover:bg-slate-50/70 dark:hover:bg-[#120e1f]/60 align-top"
                     >
                       <td className="py-3 pr-3 whitespace-nowrap">
-                        <p className="font-semibold text-slate-900 dark:text-white">{u.fullName}</p>
-                        <p className="font-mono text-[#3977ff]">@{u.username}</p>
+                        <button
+                          type="button"
+                          onClick={() => void openInspect(u.id)}
+                          className="text-left group"
+                        >
+                          <p className="font-semibold text-slate-900 dark:text-white group-hover:text-[#7c3aed] dark:group-hover:text-[#c084fc] underline-offset-2 group-hover:underline">
+                            {u.fullName}
+                          </p>
+                          <p className="font-mono text-[#3977ff]">@{u.username}</p>
+                        </button>
                       </td>
                       <td className="py-3 pr-3 space-y-1.5 min-w-[290px]">
                         <div className="flex items-center gap-1.5 whitespace-nowrap">
@@ -450,6 +642,24 @@ export function AdminUsersWalletsSection({
                           >
                             <Eye className="w-3 h-3" /> Details
                           </button>
+                          {canWriteWallets && u.status !== 'deleted' && (u.wallet?.availableBalancePaise ?? 0) > 0 && (
+                            <button
+                              type="button"
+                              data-testid={`admin-pay-user-${u.id}`}
+                              onClick={() =>
+                                openDirectPay({
+                                  userId: u.id,
+                                  userName: u.fullName,
+                                  userEmail: u.email,
+                                  availableBalancePaise: u.wallet?.availableBalancePaise ?? 0,
+                                  totalWithdrawalsPaise: u.wallet?.totalWithdrawalsPaise ?? 0,
+                                })
+                              }
+                              className="px-2 py-1 rounded bg-[#16A36A] hover:bg-[#138c5a] text-white font-semibold inline-flex items-center gap-1 text-[11px]"
+                            >
+                              <Banknote className="w-3 h-3" /> Pay
+                            </button>
+                          )}
                           {canWriteWallets && u.status !== 'deleted' && (
                             <button
                               type="button"
@@ -538,19 +748,25 @@ export function AdminUsersWalletsSection({
                     <th className="py-2.5 pr-3 text-right">Available</th>
                     <th className="py-2.5 pr-3 text-right">Pending Lock</th>
                     <th className="py-2.5 pr-3 text-right">Total Earnings</th>
-                    <th className="py-2.5 pr-3 text-right">Total Withdrawn</th>
+                    <th className="py-2.5 pr-3 text-right">Total Paid</th>
                     <th className="py-2.5 pr-3 text-right">Referral Bonus</th>
-                    <th className="py-2.5 text-right">Adjust</th>
+                    <th className="py-2.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-[#2a2342]">
                   {filteredWallets.map((w) => (
                     <tr key={w.walletId} className="hover:bg-slate-50/70 dark:hover:bg-[#120e1f]/60">
                       <td className="py-3 pr-3">
-                        <p className="font-semibold">
-                          {w.userName} <span className="font-mono text-[#3977ff]">@{w.username}</span>
-                        </p>
-                        <p className="text-[11px] text-slate-500">{w.userEmail}</p>
+                        <button
+                          type="button"
+                          onClick={() => void openInspect(w.userId)}
+                          className="text-left group"
+                        >
+                          <p className="font-semibold group-hover:text-[#7c3aed] dark:group-hover:text-[#c084fc] group-hover:underline">
+                            {w.userName} <span className="font-mono text-[#3977ff]">@{w.username}</span>
+                          </p>
+                          <p className="text-[11px] text-slate-500">{w.userEmail}</p>
+                        </button>
                       </td>
                       <td className="py-3 pr-3 text-right font-mono font-bold text-[#16A36A]">
                         {formatINR(w.availableBalancePaise)}
@@ -562,40 +778,66 @@ export function AdminUsersWalletsSection({
                       <td className="py-3 pr-3 text-right font-mono">{formatINR(w.totalWithdrawalsPaise)}</td>
                       <td className="py-3 pr-3 text-right font-mono">{formatINR(w.referralEarningsPaise)}</td>
                       <td className="py-3 text-right">
-                        {canWriteWallets && (
-                          <div className="inline-flex gap-1.5">
+                        <div className="inline-flex flex-wrap justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void openInspect(w.userId)}
+                            className="px-2 py-1 rounded border border-slate-300 dark:border-[#2a2342] hover:bg-slate-100 dark:hover:bg-[#120e1f] inline-flex items-center gap-1"
+                          >
+                            <Eye className="w-3 h-3" /> Details
+                          </button>
+                          {canWriteWallets && w.availableBalancePaise > 0 && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setAdjustAction('credit');
-                                setAdjustTarget({
+                              onClick={() =>
+                                openDirectPay({
                                   userId: w.userId,
                                   userName: w.userName,
                                   userEmail: w.userEmail,
                                   availableBalancePaise: w.availableBalancePaise,
-                                });
-                              }}
-                              className="px-2.5 py-1 rounded bg-[#16A36A]/15 text-[#16A36A] font-semibold inline-flex items-center gap-1"
+                                  totalWithdrawalsPaise: w.totalWithdrawalsPaise,
+                                })
+                              }
+                              className="px-2.5 py-1 rounded bg-[#16A36A] hover:bg-[#138c5a] text-white font-semibold inline-flex items-center gap-1"
                             >
-                              <PlusCircle className="w-3 h-3" /> Credit
+                              <Banknote className="w-3 h-3" /> Pay &amp; Deduct
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAdjustAction('debit');
-                                setAdjustTarget({
-                                  userId: w.userId,
-                                  userName: w.userName,
-                                  userEmail: w.userEmail,
-                                  availableBalancePaise: w.availableBalancePaise,
-                                });
-                              }}
-                              className="px-2.5 py-1 rounded bg-[#E05252]/15 text-[#E05252] font-semibold inline-flex items-center gap-1"
-                            >
-                              <MinusCircle className="w-3 h-3" /> Debit
-                            </button>
-                          </div>
-                        )}
+                          )}
+                          {canWriteWallets && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAdjustAction('credit');
+                                  setAdjustTarget({
+                                    userId: w.userId,
+                                    userName: w.userName,
+                                    userEmail: w.userEmail,
+                                    availableBalancePaise: w.availableBalancePaise,
+                                  });
+                                }}
+                                className="px-2.5 py-1 rounded bg-[#16A36A]/15 text-[#16A36A] font-semibold inline-flex items-center gap-1"
+                              >
+                                <PlusCircle className="w-3 h-3" /> Credit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAdjustAction('debit');
+                                  setAdjustTarget({
+                                    userId: w.userId,
+                                    userName: w.userName,
+                                    userEmail: w.userEmail,
+                                    availableBalancePaise: w.availableBalancePaise,
+                                  });
+                                }}
+                                className="px-2.5 py-1 rounded bg-[#E05252]/15 text-[#E05252] font-semibold inline-flex items-center gap-1"
+                              >
+                                <MinusCircle className="w-3 h-3" /> Debit
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -609,7 +851,7 @@ export function AdminUsersWalletsSection({
       {/* User Inspection Modal */}
       {(inspectLoading || inspectData) && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl max-w-3xl w-full max-h-[85vh] overflow-y-auto p-6 space-y-5 text-xs">
+          <div className="bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl max-w-4xl w-full max-h-[88vh] overflow-y-auto p-6 space-y-5 text-xs">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h3 className="font-display text-lg font-bold">
@@ -705,13 +947,13 @@ export function AdminUsersWalletsSection({
               <>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#120e1f] border border-slate-200 dark:border-[#2a2342]">
-                    <p className="text-slate-500">Available</p>
+                    <p className="text-slate-500">Available Balance</p>
                     <p className="font-mono font-bold text-sm text-[#16A36A]">
                       {formatINR(inspectData.wallet.availableBalancePaise)}
                     </p>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#120e1f] border border-slate-200 dark:border-[#2a2342]">
-                    <p className="text-slate-500">Pending</p>
+                    <p className="text-slate-500">Pending Lock</p>
                     <p className="font-mono font-bold text-sm text-[#E7A23B]">
                       {formatINR(inspectData.wallet.pendingBalancePaise)}
                     </p>
@@ -723,11 +965,198 @@ export function AdminUsersWalletsSection({
                     </p>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#120e1f] border border-slate-200 dark:border-[#2a2342]">
-                    <p className="text-slate-500">Withdrawn</p>
-                    <p className="font-mono font-bold text-sm">
+                    <p className="text-slate-500">Total Paid</p>
+                    <p className="font-mono font-bold text-sm text-sky-600 dark:text-sky-400">
                       {formatINR(inspectData.wallet.totalWithdrawalsPaise)}
                     </p>
                   </div>
+                </div>
+
+                {canWriteWallets && inspectData.user.status !== 'deleted' && (
+                  <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-display font-bold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <Banknote className="w-4 h-4 text-[#16A36A]" />
+                        <span>Direct Payout &amp; Balance Deduction</span>
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                        Paying marks the amount as <span className="font-semibold text-[#16A36A]">Paid</span>, deducts it from the user&apos;s available wallet, adds it to Total Paid, and records it in both Admin &amp; User Payout History.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="inspect-direct-pay-btn"
+                      disabled={inspectData.wallet.availableBalancePaise <= 0}
+                      onClick={() => {
+                        const defUpi =
+                          inspectData.upiAccounts.find((u) => u.isDefault) ||
+                          inspectData.upiAccounts[0];
+                        const defBank =
+                          inspectData.bankAccounts.find((b) => b.isDefault) ||
+                          inspectData.bankAccounts[0];
+                        openDirectPay({
+                          userId: inspectData.user.id,
+                          userName: inspectData.user.fullName,
+                          userEmail: inspectData.user.email,
+                          availableBalancePaise: inspectData.wallet.availableBalancePaise,
+                          totalWithdrawalsPaise: inspectData.wallet.totalWithdrawalsPaise,
+                          defaultUpi: defUpi?.upiId,
+                          defaultBank: defBank
+                            ? `${defBank.bankName} ${defBank.maskedAccountNumber}`
+                            : undefined,
+                        });
+                      }}
+                      className="px-4 h-9 rounded-lg bg-[#16A36A] hover:bg-[#138c5a] disabled:opacity-45 text-white font-semibold inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>
+                        Mark as Paid / Pay &amp; Deduct (
+                        {formatINR(inspectData.wallet.availableBalancePaise)})
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                {inspectData.activitySummary && (
+                  <div className="p-4 rounded-xl border border-[#8a2be2]/25 bg-[#8a2be2]/5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="font-display font-bold flex items-center gap-1.5">
+                        <TrendingUp className="w-4 h-4 text-[#8a2be2]" />
+                        <span>Earnings Calculation (Rate &amp; Valid Activity)</span>
+                      </h4>
+                      <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-white/80 dark:bg-[#120e1f] border border-[#8a2be2]/25 text-[#7c3aed] dark:text-[#d8b4fe]">
+                        {formatINR(inspectData.activitySummary.ratePerValidDownloadPaise)} / valid download ·{' '}
+                        {formatINR(inspectData.activitySummary.globalCpmPaise)} CPM
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono text-[11px]">
+                      <div className="p-2.5 rounded-lg bg-white/75 dark:bg-[#120e1f] border border-slate-200/70 dark:border-[#2a2342]">
+                        <p className="text-slate-500">Uploaded Files</p>
+                        <p className="font-bold text-sm">{inspectData.activitySummary.totalFiles}</p>
+                        <p className="text-[10px] text-slate-500">
+                          {inspectData.activitySummary.totalFileDownloads} dl ({inspectData.activitySummary.totalEligibleFileDownloads} valid)
+                        </p>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white/75 dark:bg-[#120e1f] border border-slate-200/70 dark:border-[#2a2342]">
+                        <p className="text-slate-500">Short Links</p>
+                        <p className="font-bold text-sm">{inspectData.activitySummary.totalShortLinks}</p>
+                        <p className="text-[10px] text-slate-500">
+                          {inspectData.activitySummary.totalClicks} clicks ({inspectData.activitySummary.totalValidClicks} valid)
+                        </p>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white/75 dark:bg-[#120e1f] border border-slate-200/70 dark:border-[#2a2342]">
+                        <p className="text-slate-500">Valid Events × Rate</p>
+                        <p className="font-bold text-sm text-[#7c3aed] dark:text-[#c084fc]">
+                          {formatINR(inspectData.activitySummary.estimatedEarningsFromValidEventsPaise)}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          {inspectData.activitySummary.combinedValidEvents} × {formatINR(inspectData.activitySummary.ratePerValidDownloadPaise)}
+                        </p>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-white/75 dark:bg-[#120e1f] border border-slate-200/70 dark:border-[#2a2342]">
+                        <p className="text-slate-500">Credited Activity</p>
+                        <p className="font-bold text-sm text-[#16A36A]">
+                          {formatINR(inspectData.activitySummary.creditedActivityEarningsPaise)}
+                        </p>
+                        <p className="text-[10px] text-slate-500">
+                          Files: {formatINR(inspectData.activitySummary.fileEarningsPaise)}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-[#2a2342] space-y-2">
+                  <h4 className="font-display font-bold flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-[#3977ff]" />
+                    <span>Uploaded Files ({inspectData.uploadedFiles?.length || 0})</span>
+                  </h4>
+                  {!inspectData.uploadedFiles || inspectData.uploadedFiles.length === 0 ? (
+                    <p className="text-slate-500">No files uploaded by this user yet.</p>
+                  ) : (
+                    <div className="overflow-x-auto max-h-52 overflow-y-auto">
+                      <table className="w-full text-left text-[11px]">
+                        <thead>
+                          <tr className="border-b border-slate-200 dark:border-[#2a2342] text-slate-500">
+                            <th className="py-1.5 pr-2">File Name</th>
+                            <th className="py-1.5 pr-2">Code</th>
+                            <th className="py-1.5 pr-2 text-right">Downloads</th>
+                            <th className="py-1.5 pr-2 text-right">Valid</th>
+                            <th className="py-1.5 pr-2 text-right">Earned</th>
+                            <th className="py-1.5 text-right">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-[#2a2342]">
+                          {inspectData.uploadedFiles.map((f) => (
+                            <tr key={f.fileId}>
+                              <td className="py-2 pr-2 font-medium max-w-[240px] truncate" title={f.originalName}>
+                                {f.originalName}
+                              </td>
+                              <td className="py-2 pr-2 font-mono text-[#3977ff]">/{f.shortCode}</td>
+                              <td className="py-2 pr-2 text-right font-mono">{f.downloadCount || 0}</td>
+                              <td className="py-2 pr-2 text-right font-mono text-[#16A36A] font-semibold">
+                                {f.eligibleDownloads || 0}
+                              </td>
+                              <td className="py-2 pr-2 text-right font-mono font-semibold">
+                                {formatINR(f.earningsPaise || 0)}
+                              </td>
+                              <td className="py-2 text-right capitalize">{f.status}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-[#2a2342] space-y-2">
+                  <h4 className="font-display font-bold flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5 text-[#8a2be2]" />
+                    <span>Short Links ({inspectData.shortLinks?.length || 0})</span>
+                  </h4>
+                  {!inspectData.shortLinks || inspectData.shortLinks.length === 0 ? (
+                    <p className="text-slate-500">No short links created by this user yet.</p>
+                  ) : (
+                    <div className="overflow-x-auto max-h-52 overflow-y-auto">
+                      <table className="w-full text-left text-[11px]">
+                        <thead>
+                          <tr className="border-b border-slate-200 dark:border-[#2a2342] text-slate-500">
+                            <th className="py-1.5 pr-2">Title / Code</th>
+                            <th className="py-1.5 pr-2">Type</th>
+                            <th className="py-1.5 pr-2 text-right">Clicks</th>
+                            <th className="py-1.5 pr-2 text-right">Valid</th>
+                            <th className="py-1.5 pr-2 text-right">Earned</th>
+                            <th className="py-1.5 text-right">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-[#2a2342]">
+                          {inspectData.shortLinks.map((l) => (
+                            <tr key={l.shortCode}>
+                              <td className="py-2 pr-2 max-w-[260px]">
+                                <p className="font-medium truncate" title={l.title || l.destinationUrl}>
+                                  {l.title || l.fileName || l.destinationUrl}
+                                </p>
+                                <p className="font-mono text-[10px] text-[#3977ff] truncate">
+                                  /go/{l.shortCode}
+                                </p>
+                              </td>
+                              <td className="py-2 pr-2 uppercase font-mono text-[10px]">
+                                {l.targetType || (l.fileName ? 'file' : 'url')}
+                              </td>
+                              <td className="py-2 pr-2 text-right font-mono">{l.totalClicks || 0}</td>
+                              <td className="py-2 pr-2 text-right font-mono text-[#16A36A] font-semibold">
+                                {l.eligibleClicks || 0}
+                              </td>
+                              <td className="py-2 pr-2 text-right font-mono font-semibold">
+                                {formatINR(l.earningsPaise || 0)}
+                              </td>
+                              <td className="py-2 text-right capitalize">{l.status}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -767,18 +1196,59 @@ export function AdminUsersWalletsSection({
                 </div>
 
                 <div className="space-y-2">
-                  <h4 className="font-display font-bold">Recent Withdrawals ({inspectData.withdrawals.length})</h4>
+                  <h4 className="font-display font-bold">
+                    Payout &amp; Withdrawal History ({inspectData.withdrawals.length})
+                  </h4>
                   {inspectData.withdrawals.length === 0 ? (
-                    <p className="text-slate-500">No withdrawal history.</p>
+                    <p className="text-slate-500">No withdrawal or payout history yet.</p>
                   ) : (
-                    inspectData.withdrawals.slice(0, 5).map((w) => (
-                      <div key={w.withdrawalId} className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#120e1f] flex justify-between">
-                        <span className="font-mono">{w.withdrawalId} · {w.destinationLabel}</span>
-                        <span className="font-mono font-semibold">
-                          {formatINR(w.amountPaise)} ({w.status}) {w.utrReference ? `· UTR ${w.utrReference}` : ''}
-                        </span>
-                      </div>
-                    ))
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                      {inspectData.withdrawals.map((w) => {
+                        const isFinal = w.status === 'paid' || w.status === 'rejected';
+                        return (
+                          <div
+                            key={w.withdrawalId}
+                            className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#120e1f] border border-slate-200/70 dark:border-[#2a2342] flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div className="space-y-0.5 min-w-0">
+                              <p className="font-mono font-semibold">
+                                {w.withdrawalId} · {w.destinationLabel}
+                                {w.utrReference ? ` · UTR ${w.utrReference}` : ''}
+                              </p>
+                              <p className="text-[10px] text-slate-500">
+                                {w.payoutDate || w.createdAt.slice(0, 10)} · {w.method.replace('_', ' ').toUpperCase()}
+                                {w.adminNote ? ` · ${w.adminNote}` : ''}
+                                {w.rejectionReason ? ` · Rejected: ${w.rejectionReason}` : ''}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-mono font-bold">{formatINR(w.amountPaise)}</span>
+                              <span
+                                className={`px-2 py-0.5 rounded uppercase text-[10px] font-bold ${
+                                  w.status === 'paid'
+                                    ? 'bg-[#16A36A]/15 text-[#16A36A]'
+                                    : w.status === 'rejected'
+                                    ? 'bg-[#E05252]/15 text-[#E05252]'
+                                    : 'bg-[#E7A23B]/15 text-[#E7A23B]'
+                                }`}
+                              >
+                                {w.status.replace('_', ' ')}
+                              </span>
+                              {canWriteWallets && !isFinal && (
+                                <button
+                                  type="button"
+                                  disabled={pendingPayBusyId === w.withdrawalId}
+                                  onClick={() => void markPendingWithdrawalPaid(w)}
+                                  className="px-2 py-1 rounded bg-[#16A36A] text-white text-[10px] font-semibold"
+                                >
+                                  {pendingPayBusyId === w.withdrawalId ? '...' : 'Mark Paid'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
 
@@ -945,6 +1415,200 @@ export function AdminUsersWalletsSection({
           </form>
         </div>
       )}
+
+      {/* Direct Pay & Deduct ("Mark as Paid") Modal */}
+      {payTarget && (() => {
+        const payPaise = Number.isFinite(Number(payRupees))
+          ? Math.round(Number(payRupees) * 100)
+          : 0;
+        const remainingPaise = Math.max(0, payTarget.availableBalancePaise - Math.max(0, payPaise));
+        const nextTotalPaidPaise = payTarget.totalWithdrawalsPaise + Math.max(0, payPaise);
+        const overBalance = payPaise > payTarget.availableBalancePaise;
+        return (
+          <div className="fixed inset-0 z-[60] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <form
+              onSubmit={submitDirectPay}
+              className="bg-white dark:bg-[#1a1528] border border-slate-200 dark:border-[#2a2342] rounded-2xl max-w-md w-full p-6 space-y-4 text-xs"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-base font-bold text-[#16A36A] flex items-center gap-1.5">
+                    <Banknote className="w-4 h-4" />
+                    <span>Mark as Paid / Pay &amp; Deduct</span>
+                  </h3>
+                  <p className="text-slate-500 mt-0.5">
+                    {payTarget.userName} ({payTarget.userEmail})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPayTarget(null)}
+                  className="p-1.5 rounded-lg border border-slate-200 dark:border-[#2a2342]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-[#120e1f] border border-slate-200 dark:border-[#2a2342] font-mono text-center">
+                <div>
+                  <p className="text-[10px] text-slate-500">Current</p>
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    {formatINR(payTarget.availableBalancePaise)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-500">After Pay</p>
+                  <p className={`font-bold ${overBalance ? 'text-rose-500' : 'text-[#16A36A]'}`}>
+                    {overBalance ? 'Invalid' : formatINR(remainingPaise)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-500">Total Paid</p>
+                  <p className="font-bold text-sky-600 dark:text-sky-400">
+                    {formatINR(nextTotalPaidPaise)}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="direct-pay-amount" className="font-medium">
+                    Payment Amount (INR ₹)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setPayRupees((payTarget.availableBalancePaise / 100).toFixed(2))}
+                    className="text-[11px] font-semibold text-[#3977ff] hover:underline"
+                  >
+                    Pay Full ({formatINR(payTarget.availableBalancePaise)})
+                  </button>
+                </div>
+                <input
+                  id="direct-pay-amount"
+                  type="number"
+                  required
+                  min="0.01"
+                  max={(payTarget.availableBalancePaise / 100).toFixed(2)}
+                  step="0.01"
+                  value={payRupees}
+                  onChange={(e) => setPayRupees(e.target.value)}
+                  placeholder="e.g. 200"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayMethod('upi');
+                    if (payTarget.defaultUpi) setPayDestination(payTarget.defaultUpi);
+                  }}
+                  className={`h-9 rounded-lg font-semibold border ${
+                    payMethod === 'upi'
+                      ? 'bg-[#3977ff] text-white border-[#3977ff]'
+                      : 'border-slate-300 dark:border-[#2a2342]'
+                  }`}
+                >
+                  UPI Payout
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayMethod('bank_transfer');
+                    if (payTarget.defaultBank) setPayDestination(payTarget.defaultBank);
+                  }}
+                  className={`h-9 rounded-lg font-semibold border ${
+                    payMethod === 'bank_transfer'
+                      ? 'bg-[#3977ff] text-white border-[#3977ff]'
+                      : 'border-slate-300 dark:border-[#2a2342]'
+                  }`}
+                >
+                  Bank Transfer
+                </button>
+              </div>
+
+              <div>
+                <label htmlFor="direct-pay-dest" className="block font-medium mb-1">
+                  Paid To (UPI ID / Bank, Optional)
+                </label>
+                <input
+                  id="direct-pay-dest"
+                  type="text"
+                  maxLength={120}
+                  value={payDestination}
+                  onChange={(e) => setPayDestination(e.target.value)}
+                  placeholder={payMethod === 'upi' ? 'e.g. name@okaxis' : 'e.g. SBI ****1234'}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="direct-pay-utr" className="block font-medium mb-1">
+                    UTR / Txn ID (Optional)
+                  </label>
+                  <input
+                    id="direct-pay-utr"
+                    type="text"
+                    maxLength={64}
+                    value={payUtr}
+                    onChange={(e) => setPayUtr(e.target.value)}
+                    placeholder="6–64 chars"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="direct-pay-date" className="block font-medium mb-1">
+                    Payment Date
+                  </label>
+                  <input
+                    id="direct-pay-date"
+                    type="date"
+                    required
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f] font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="direct-pay-note" className="block font-medium mb-1">
+                  Note (Visible to User &amp; History)
+                </label>
+                <input
+                  id="direct-pay-note"
+                  type="text"
+                  maxLength={240}
+                  value={payNote}
+                  onChange={(e) => setPayNote(e.target.value)}
+                  placeholder="e.g. Paid via PhonePe / 1,000 downloads settlement"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-[#2a2342] bg-slate-50 dark:bg-[#120e1f]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPayTarget(null)}
+                  className="px-4 h-9 rounded-lg border border-slate-300 dark:border-[#2a2342]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={paySaving || overBalance || payPaise <= 0}
+                  className="px-4 h-9 rounded-lg bg-[#16A36A] hover:bg-[#138c5a] disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{paySaving ? 'Processing...' : 'Confirm & Mark as Paid'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 }

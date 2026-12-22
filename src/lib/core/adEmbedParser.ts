@@ -24,6 +24,7 @@ export interface DetectedAdPaste {
   targetUrl?: string;
   customHtml?: string;
   suggestedTitle: string;
+  sourceHost?: string;
 }
 
 function isSafeScriptSrc(raw: string): boolean {
@@ -175,11 +176,13 @@ export function detectPastedAdSnippet(rawInput: string): DetectedAdPaste | null 
     try {
       const parsed = new URL(clean);
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        const host = parsed.hostname.replace(/^www\./i, '');
         return {
           kind: 'direct_url',
           adType: 'sponsor_card',
           targetUrl: parsed.toString(),
           suggestedTitle: `Partner Direct Ad (${parsed.hostname})`,
+          sourceHost: host || undefined,
         };
       }
     } catch {
@@ -190,12 +193,32 @@ export function detectPastedAdSnippet(rawInput: string): DetectedAdPaste | null 
   const parsedEmbed = parseAdEmbed(clean);
   if (parsedEmbed.scripts.length > 0 || parsedEmbed.hasVisibleMarkup) {
     let hostLabel = 'Custom Embed';
+    let sourceHost: string | undefined;
     const firstSrc = parsedEmbed.scripts.find((s) => s.src)?.src;
     if (firstSrc) {
       try {
-        hostLabel = new URL(firstSrc, 'https://linkearn.local').hostname;
+        const parsedUrl = new URL(firstSrc, 'https://linkearn.local');
+        if (parsedUrl.hostname !== 'linkearn.local') {
+          hostLabel = parsedUrl.hostname;
+          sourceHost = parsedUrl.hostname.replace(/^www\./i, '');
+        }
       } catch {
         hostLabel = 'Ad Script';
+      }
+    }
+    if (!sourceHost && parsedEmbed.markupHtml) {
+      const urlAttrMatch = /\b(?:href|src)\s*=\s*(?:"(https?:\/\/[^"]+)"|'(https?:\/\/[^']+)')/i.exec(
+        parsedEmbed.markupHtml
+      );
+      const foundUrl = urlAttrMatch?.[1] || urlAttrMatch?.[2];
+      if (foundUrl) {
+        try {
+          const parsedUrl = new URL(foundUrl);
+          hostLabel = parsedUrl.hostname;
+          sourceHost = parsedUrl.hostname.replace(/^www\./i, '');
+        } catch {
+          // Ignore malformed markup URL
+        }
       }
     }
     return {
@@ -205,6 +228,7 @@ export function detectPastedAdSnippet(rawInput: string): DetectedAdPaste | null 
       suggestedTitle: parsedEmbed.hasVisibleMarkup
         ? `Banner Widget (${hostLabel})`
         : `Ad Zone Script (${hostLabel})`,
+      sourceHost,
     };
   }
 

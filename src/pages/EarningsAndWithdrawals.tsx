@@ -1164,11 +1164,23 @@ export function EarningsAndWithdrawals({ mode }: { mode: 'earnings' | 'withdrawa
                           </span>
                         </td>
                         <td className="py-2.5 font-mono text-slate-600 dark:text-[#8b849b]">
-                          {w.utrReference
-                            ? `UTR: ${w.utrReference}`
-                            : w.rejectionReason
-                              ? `Rejected: ${w.rejectionReason}`
-                              : 'Awaiting finance verification'}
+                          {w.status === 'paid' ? (
+                            <div className="space-y-0.5">
+                              <p className="text-[#16a36a] dark:text-[#2ecc71] font-semibold">
+                                {w.utrReference ? `UTR: ${w.utrReference}` : 'Paid by Admin'}
+                                {w.payoutDate ? ` · ${w.payoutDate}` : ''}
+                              </p>
+                              {w.adminNote && (
+                                <p className="text-[11px] font-sans text-slate-500 dark:text-[#8b849b]">
+                                  {w.adminNote}
+                                </p>
+                              )}
+                            </div>
+                          ) : w.rejectionReason ? (
+                            `Rejected: ${w.rejectionReason}`
+                          ) : (
+                            'Awaiting finance verification'
+                          )}
                         </td>
                       </tr>
                     ))}
